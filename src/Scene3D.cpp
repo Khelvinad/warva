@@ -502,7 +502,7 @@ void addTable(Mesh& mesh, const Table& table, const Character* guest) {
     box(.34f,.85f,-.34f,.14f,.035f,.10f,{.26f,.47f,.38f});
     box(.34f,.89f,-.34f,.09f,.012f,.07f,{.92f,.88f,.75f});
     if(guest && guest->state==CustomerState::Eating){
-        if(guest->dish==Dish::Kopi){
+        if(guest->dish==Dish::Kopi||guest->dish==Dish::KopiGulaJawa){
             box(0,.89f,.10f,.075f,.075f,.075f,{.92f,.86f,.72f});
             box(0,.968f,.10f,.06f,.008f,.06f,{.25f,.12f,.07f});
             box(.085f,.89f,.10f,.018f,.04f,.035f,{.92f,.86f,.72f});
@@ -793,6 +793,7 @@ in vec2 vNpcUV;
 
 uniform vec3 uEye;
 uniform sampler2D uNpcAtlas;
+uniform float uDaylight;
 
 out vec4 FragColor;
 
@@ -806,7 +807,7 @@ void main() {
         vec3 texel = texture(uNpcAtlas, vNpcUV).rgb;
         float diffuse = max(dot(n, normalize(vec3(-0.35,0.65,0.68))),0.0);
         float light = 0.78 + 0.22*floor(clamp(diffuse,0.0,1.0)*3.0+0.0001)/3.0;
-        FragColor = vec4(texel * light, 1.0);
+        FragColor = vec4(texel * light * mix(vec3(.68,.76,.99),vec3(1.0),uDaylight), 1.0);
         return;
     }
     vec3 toEye = normalize(uEye - vWorld);
@@ -838,7 +839,7 @@ void main() {
     float rim = pow(1.0 - max(dot(n, toEye), 0.0), 3.0);
     lit += vec3(0.95, 0.72, 0.45) * rim * 0.10;
 
-    vec3 shaded = mix(lit, vColor * 1.8 + 0.10, clamp(vEmissive, 0.0, 1.0));
+    vec3 shaded = mix(lit * mix(vec3(.48,.58,.88),vec3(1.0),uDaylight), vColor * 1.8 + 0.10, clamp(vEmissive, 0.0, 1.0));
     float fog = smoothstep(25.0, 54.0, length(uEye - vWorld));
     vec3 color = mix(shaded, vec3(0.17, 0.15, 0.24), fog * 0.55);
     FragColor = vec4(color, vAlpha);
@@ -859,6 +860,7 @@ void main() {
 #version 330 core
 in vec2 vUV;
 out vec4 FragColor;
+uniform float uDaylight;
 
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -879,6 +881,7 @@ void main() {
     float star = step(0.9955, hash(cell)) * smoothstep(0.40, 0.92, t);
     color += vec3(0.92, 0.88, 0.74) * star;
 
+    color=mix(color*.65, mix(vec3(.79,.63,.45),vec3(.29,.47,.69),t),clamp((uDaylight-.52)/.48,0.0,1.0));
     FragColor = vec4(color, 1.0);
 }
 )GLSL";
@@ -1113,6 +1116,19 @@ void Scene3D::buildEnvironment(const World& world) {
     for(auto p:{map::Point{.45f,6},map::Point{.45f,17.2f},map::Point{23.6f,2},map::Point{.45f,2}}){auto a=tileToWorld({p.x,p.z});addTree(staticMesh_,a.x,a.z,.60f);}
     // Background verge is outside the navigable plots.
     for(float z=1.5f;z<19;z+=1.8f)shrub(.40f,z,.7f);
+    // Decorative neighborhood beyond the 24x24 gameplay boundary.
+    // Keep the foreground road and camera-to-warung sightline unobstructed.
+    for(int i=0;i<7;++i){float x=-18.f+i*10.f,z=-8.f-(i%2)*5.f;
+        const glm::vec3 wall=i%2?glm::vec3{.64f,.72f,.62f}:glm::vec3{.80f,.71f,.53f};
+        box(x,.12f,z,3.1f,.12f,2.8f,{.51f,.47f,.38f});box(x,1.45f,z,2.75f,1.35f,2.30f,wall);
+        box(x,1.13f,z+2.33f,.46f,1.02f,.06f,{.28f,.20f,.14f});
+        for(float dx:{-1.75f,1.75f}){box(x+dx,1.70f,z+2.34f,.56f,.48f,.05f,{.25f,.37f,.39f});box(x+dx,1.70f,z+2.40f,.035f,.48f,.035f,{.74f,.62f,.43f});}
+        for(int k=0;k<9;++k)box(x,2.83f+k*.17f,z,3.10f,.10f,2.65f-k*.27f,{.58f+.016f*(k%3),.28f,.17f});
+        auto t=tileToWorld({x+4.2f,z+1.8f});addTree(staticMesh_,t.x,t.z,.9f);
+    }
+    for(int i=0;i<12;++i){auto t=tileToWorld({-6.f-float(i%2)*3.f,-3.f+i*3.3f});addTree(staticMesh_,t.x,t.z,.8f+.1f*(i%3));}
+    for(int i=0;i<8;++i){float x=-32.f+i*12.f;box(x,2.25f,24.9f,.075f,2.25f,.075f,{.36f,.34f,.29f});box(x,4.48f,24.9f,.55f,.06f,.06f,{.36f,.34f,.29f});}
+
 }
 
 void Scene3D::buildDynamic(const World& world) {
@@ -1276,6 +1292,7 @@ void Scene3D::render(const World& world, float aspect) {
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     skyShader_.use();
+    glUniform1f(skyShader_.uniformLocation("uDaylight"),world.daylight());
     glBindVertexArray(staticVao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
@@ -1285,6 +1302,7 @@ void Scene3D::render(const World& world, float aspect) {
     glDepthMask(GL_TRUE);
 
     litShader_.use();
+    glUniform1f(litShader_.uniformLocation("uDaylight"),world.daylight());
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, npcAtlas_);
     glUniform1i(npcAtlasLocation_, 0);

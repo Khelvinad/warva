@@ -1,0 +1,47 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <istream>
+#include <ostream>
+namespace warva::progression {
+// The data describes fictional game characters, not real social groups.
+struct Trait {int dish; float patience,eat; int tipChance;};
+inline constexpr std::array<Trait,12> traits{{
+ {0,25,2.6f,15},{3,31,5.f,15},{0,35,3.5f,25},{3,34,3.f,25},
+ {1,24,2.7f,15},{0,34,3.4f,20},{2,32,3.1f,20},{1,25,2.8f,15},
+ {1,27,2.8f,10},{2,33,4.f,20},{3,20,1.6f,10},{2,24,2.5f,45}}};
+inline const Trait& trait(int style){return traits[std::clamp(style,0,11)];}
+inline unsigned hash(unsigned n){n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;return n^(n>>16);}
+struct State {
+ int served=0; int training=0,valet=0,assistant=0,secondStove=0,autoServe=0;
+ std::array<int,12> loyalty{};
+ int level()const{return 1+(served>=8)+(served>=20)+(served>=40)+(served>=70);}
+ bool special()const{return level()>=2;}
+ int target()const{return 60+15*(level()-1);}
+ float regularBonus()const{return level()>=5?10.f:5.f;}
+ int stoves()const{return 1+secondStove;}
+ float cookRate()const{return training?1.25f:1.f;}
+ float valetRate()const{return valet?1.25f:1.f;}
+ bool regular(int style)const{return loyalty[std::clamp(style,0,11)]>=3;}
+ void servedGuest(int style,bool satisfied){served=std::min(1000000,served+1);auto& n=loyalty[std::clamp(style,0,11)];n=std::clamp(n+(satisfied?1:-1),0,1000);}
+ void lostGuest(int style){auto& n=loyalty[std::clamp(style,0,11)];n=std::max(0,n-1);}
+ bool owned(int i)const{switch(i){case 0:return training;case 1:return valet;case 2:return assistant;case 3:return secondStove;default:return false;}}
+ bool buy(int i,int& cash){if(i<0||i>=4||owned(i)||level()<requirements[i]||cash<prices[i])return false;cash-=prices[i];switch(i){case 0:training=1;break;case 1:valet=1;break;case 2:assistant=autoServe=1;break;case 3:secondStove=1;break;}return true;}
+ inline static constexpr std::array<int,4> prices{60,55,85,110};
+ inline static constexpr std::array<int,4> requirements{1,1,2,3};
+ inline static constexpr std::array<const char*,4> names{"PELATIHAN KOKI","PELATIHAN PARKIR","ASISTEN LAYANAN","KOMPOR KEDUA"};
+ inline static constexpr std::array<const char*,4> desc{"Masak 25% lebih cepat","Gerak valet 25% lebih cepat","Auto antar; biaya 2 K / pesanan","Dua pesanan dimasak bersamaan"};
+};
+inline bool valid(const State& s){if(s.served<0||s.served>1000000)return false;for(int v:{s.training,s.valet,s.assistant,s.secondStove,s.autoServe})if(v<0||v>1)return false;if(s.autoServe&&!s.assistant)return false;for(int v:s.loyalty)if(v<0||v>1000)return false;return true;}
+inline bool read(std::istream& f,State& out){State s;if(!(f>>s.served>>s.training>>s.valet>>s.assistant>>s.secondStove>>s.autoServe))return false;for(int& n:s.loyalty)if(!(f>>n))return false;if(!valid(s))return false;out=s;return true;}
+inline void write(std::ostream& f,const State& s){f<<s.served<<' '<<s.training<<' '<<s.valet<<' '<<s.assistant<<' '<<s.secondStove<<' '<<s.autoServe;for(int n:s.loyalty)f<<' '<<n;f<<'\n';}
+enum class Event{None,Rain,Viral,Gas,Haunted};
+inline Event event(int day,float elapsed){if(elapsed<20.f||elapsed>=50.f)return Event::None;if(day%7==5)return Event::Haunted;return static_cast<Event>(1+hash(static_cast<unsigned>(day)*239u)%3);}
+inline const char* name(Event e){switch(e){case Event::Rain:return "HUJAN";case Event::Viral:return "WARUNG VIRAL";case Event::Gas:return "GAS LEMAH";case Event::Haunted:return "MALAM JUMAT";default:return "NORMAL";}}
+inline const char* description(Event e){switch(e){case Event::Rain:return "Kunjungan melambat; kopi diminati";case Event::Viral:return "Kunjungan lebih sering";case Event::Gas:return "Kompor 50% lebih lambat";case Event::Haunted:return "Pelanggan gaib lebih sering";default:return "Operasional normal";}}
+inline float arrivalRate(Event e){return e==Event::Rain?.65f:e==Event::Viral?1.55f:1.f;}
+inline float eventCookRate(Event e){return e==Event::Gas?.5f:1.f;}
+inline float daylight(float elapsed,float length,Event e){float d=1.f-.48f*std::clamp(elapsed/std::max(1.f,length),0.f,1.f);return d*(e==Event::Rain?.82f:1.f);}
+inline int tip(const Trait& t,float patience,bool regular,unsigned seed){if(patience<t.patience*.40f)return 0;return hash(seed)%100u<static_cast<unsigned>(t.tipChance+(regular?15:0))? (t.tipChance>=40?4:2):0;}
+}

@@ -33,9 +33,9 @@ void faceHeading(Character& character, const glm::vec2& delta) {
 World::World() { restart(); }
 
 void World::restart() {
-    buildActive_=false; supplierOpen_=false; ++day_; ++layoutRevision_; elapsed_=0; introTimer_=0;
+    buildActive_=false; supplierOpen_=false; managementOpen_=false;autoService_=false;todayTips_=0; ++day_; ++layoutRevision_; elapsed_=0; introTimer_=0;
     if(economy_.today.day!=0&&economy_.today.day!=day_)economy_=economy_.checkpoint(true);
-    economy_.startDay(day_);
+    economy_.startDay(day_);economy_.specialUnlocked=progress_.special();coinTarget_=progress_.target();
     characters_.clear(); tables_.clear(); props_.clear(); vehicles_.clear();
     parkingQueue_.clear(); parkingClerk_=-1; parkingPaid_=0; cookingId_=-1; resetValet();
     closingResult_=ShiftResult::Playing; closingLeft_=0.f;
@@ -48,7 +48,7 @@ void World::restart() {
     for(auto p:layout_.furniture) tables_.push_back({{p.x,p.z},-1});
 }
 
-void World::newGame(){layout_={};economy_={};day_=nextId_=0;wallet_=economy::initialCash;allowParkingQueue_=true;rng_.seed(20240501u);restart();}
+void World::newGame(){layout_={};economy_={};progress_={};day_=nextId_=0;wallet_=economy::initialCash;allowParkingQueue_=true;rng_.seed(20240501u);restart();}
 
 bool World::expand(bool parking){
     if(result_==ShiftResult::Playing)return false;
@@ -63,21 +63,21 @@ bool World::expand(bool parking){
 
 
 bool World::saveBusiness(bool nextDay) const {
-    return tycoon::write({layout_,day_+(nextDay?1:0),wallet_,playerChoice_,allowParkingQueue_,economy_.checkpoint(nextDay)});
+    return tycoon::write({layout_,day_+(nextDay?1:0),wallet_,playerChoice_,allowParkingQueue_,economy_.checkpoint(nextDay),progress_});
 }
 bool World::hasBusinessSave() const { tycoon::Save s;return tycoon::read(s); }
 bool World::loadBusiness(){
     tycoon::Save s;if(!tycoon::read(s))return false;
-    layout_=s.layout;economy_=s.inventory;day_=s.day-1;wallet_=s.wallet;playerChoice_=s.choice;allowParkingQueue_=s.queue;
+    layout_=s.layout;economy_=s.inventory;progress_=s.progression;day_=s.day-1;wallet_=s.wallet;playerChoice_=s.choice;allowParkingQueue_=s.queue;
     nextId_=0;rng_.seed(20240501u+static_cast<unsigned>(s.day));restart();return true;
 }
 void World::beginBuild(){
-    supplierOpen_=false;
+    supplierOpen_=false;managementOpen_=false;
     if(!buildActive_)buildPreviousCamera_=camera_;
     camera_.target={.5f,0,-3.5f};camera_.eye=camera_.target+glm::vec3{8,26,13};
     buildActive_=true;buildSelection_=-1;previewShown_=false;dragging_=false;buildMessage_=saveBusiness()?"PERSIAPAN - PROGRES TERSIMPAN":"GAGAL SIMPAN - CEK FOLDER DATA";}
 void World::endBuild(){
-    supplierOpen_=false;
+    supplierOpen_=false;managementOpen_=false;
     if(buildActive_)camera_=buildPreviousCamera_;
     buildActive_=false;previewShown_=false;dragging_=false;buildSelection_=-1;
 }
@@ -150,7 +150,11 @@ void World::buildClick(float x,float y){
 }
 void World::buildPointer(float x,float y,bool down,bool clicked){
     if(!buildActive_)return;
+    if(managementOpen_){if(clicked)managementClick(x,y);return;}
     if(supplierOpen_){if(clicked)supplierClick(x,y);return;}
+    if(clicked&&build_ui::inside(x,y,920,446,1256,474)){
+        managementOpen_=true;buildSelection_=-1;previewShown_=dragging_=false;buildMessage_="PILIH UPGRADE USAHA";return;
+    }
     if(clicked&&build_ui::button(x,y,394)){openSupplier();return;}
     if(clicked&&build_ui::inside(x,y,920,478,1256,514)){cycleParkingRate(false);return;}
     if(clicked&&build_ui::inside(x,y,920,520,1256,556)){cycleParkingRate(true);return;}
@@ -173,6 +177,24 @@ void World::buildPointer(float x,float y,bool down,bool clicked){
     const char* error=tycoon::layoutError(candidate);previewError_=error?error:"";
 }
 
+
+void World::managementClick(float x,float y){
+    using namespace build_ui;
+    if(!buildActive_||!managementOpen_)return;
+    if(inside(x,y,930,604,1100,650)){closeSupplier();return;}
+    if(inside(x,y,760,530,1100,574)){
+        if(!progress_.assistant){buildMessage_="ASISTEN BELUM DIMILIKI";return;}
+        auto before=progress_;progress_.autoServe=!progress_.autoServe;
+        if(!saveBusiness()){progress_=before;buildMessage_="GAGAL SIMPAN";return;}
+        buildMessage_=progress_.autoServe?"AUTO LAYANAN AKTIF":"AUTO LAYANAN NONAKTIF";return;
+    }
+    for(int i=0;i<4;++i){float row=154+i*88.f;if(!inside(x,y,805,row,1100,row+58))continue;
+        auto before=progress_;int cash=wallet_;
+        if(!progress_.buy(i,wallet_)){buildMessage_="UPGRADE TERKUNCI / SALDO KURANG / DIMILIKI";return;}
+        if(!saveBusiness()){progress_=before;wallet_=cash;buildMessage_="GAGAL SIMPAN - TRANSAKSI BATAL";return;}
+        buildMessage_="UPGRADE BERHASIL - TERSIMPAN";return;
+    }
+}
 
 void World::openSupplier(){
     if(!buildActive_)return;
@@ -223,7 +245,7 @@ void World::handleInput(Input& input) {
         input.consumeClick(); hoveredCustomer_=-1; hoveredTable_=-1;
         hoverValid_=hoverBlocked_=false; return;
     }
-    if(inside(24,122,404,260)){hoveredCustomer_=-1;hoveredTable_=-1;hoverValid_=hoverBlocked_=false;input.consumeClick();return;}
+    if(inside(856,122,1256,215)||inside(24,122,404,260)){hoveredCustomer_=-1;hoveredTable_=-1;hoverValid_=hoverBlocked_=false;input.consumeClick();return;}
     // UI clicks are consumed here, never propagated to customer picking.
     if(inside(440,20,840,150)){
         hoveredCustomer_=-1;hoveredTable_=-1;hoverValid_=hoverBlocked_=false;
@@ -328,6 +350,11 @@ void World::update(float dt) {
         }
     }
 
+    if(!closing()&&progress_.autoServe&&!staffBusy()){
+        const Character* selected=nullptr;
+        for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::OrderReady&&(!selected||c.patience<selected->patience))selected=&c;
+        if(selected){startServe(*selected);autoService_=true;}
+    }
     moveCharacter(staff, kStaffSpeed, dt);
 
     updateValet(dt);
@@ -335,11 +362,11 @@ void World::update(float dt) {
     const int expired=parkingQueue_.tick(dt);
     if(expired>0){parkingLost_+=expired;setToast("ANTREAN PARKIR - PELANGGAN PERGI",2.f);}
     // Spawn new customers while there is room to seat them.
-    spawnTimer_ -= dt;
+    spawnTimer_ -= dt*progression::arrivalRate(currentEvent());
     if (!closing() && spawnTimer_ <= 0.0f) {
         if(economy_.availableMenus()==0){
             spawnTimer_=4.f;setToast("STOK HABIS - TUNGGU SHIFT BERAKHIR",2.f);
-        } else if (freeTable() >= 0 && std::none_of(characters_.begin(),characters_.end(),[](const Character& c){return c.state==CustomerState::WaitingTable;})) {
+        } else if (characters_.size()<tables_.size()+static_cast<std::size_t>(layout_.slotCount())+3 ) {
             spawnCustomer();
             spawnTimer_ = nextSpawnDelay();
         } else {
@@ -364,7 +391,7 @@ void World::update(float dt) {
             const Table& table = tables_[static_cast<std::size_t>(customer.seat)];
             if (moveCharacter(customer, kCustomerSpeed, dt)) {
                 customer.state=CustomerState::Seated;
-                customer.patience=kPatience;customer.cookStarted=false;customer.cookLeft=dishCook(customer.dish);
+                customer.patience=progression::trait(static_cast<int>(customer.npcStyle)).patience+(isRegular(customer)?progress_.regularBonus():0.f);customer.cookStarted=false;customer.cookLeft=dishCook(customer.dish);
                 customer.position = tableSpot(table.position);
                 customer.target = customer.position;
                 customer.heading = 3.14159265f;
@@ -372,7 +399,7 @@ void World::update(float dt) {
             break;
         }
         case CustomerState::Seated: {
-            if(customer.cookStarted)customer.cookLeft -= dt;
+            if(customer.cookStarted)customer.cookLeft -= dt*progress_.cookRate()*progression::eventCookRate(currentEvent());
             customer.patience -= dt;
             if (customer.patience <= 0.0f) {
                 reputation_ = std::max(0, reputation_ - 1);
@@ -486,6 +513,7 @@ void World::beginClosing(ShiftResult result) {
 }
 
 void World::startServe(const Character& customer) {
+    autoService_=false;
     servingCustomer_ = customer.id;
     servePoint_ = customer.position + glm::vec2{0.0f,0.85f};
 
@@ -498,13 +526,20 @@ void World::finishServe() {
     Character* customer = findCharacter(servingCustomer_);
     if (customer != nullptr) {
         customer->state = CustomerState::Eating;
-        customer->eatLeft = kEatTime;
-        customer->patience = kPatience;
+        const auto& trait=progression::trait(static_cast<int>(customer->npcStyle));
+        int tip=progression::tip(trait,customer->patience,isRegular(*customer),static_cast<unsigned>(customer->id)+static_cast<unsigned>(day_)*4099u);
+        if(tip&&progress_.level()>=4)++tip;
+        const bool satisfied=customer->patience>=trait.patience*.40f;
+        customer->eatLeft=trait.eat;
+        customer->patience=trait.patience;
         const int price=dishPrice(customer->dish);
         coins_ += price;
         economy_.sold(price,wallet_);
+        economy_.today.food+=tip;todayTips_+=tip;wallet_=std::min(economy::maxMoney,wallet_+tip);
+        if(autoService_){economy_.today.overhead+=2;wallet_=std::max(0,wallet_-2);}
+        const int oldLevel=progress_.level();progress_.servedGuest(static_cast<int>(customer->npcStyle),satisfied);economy_.specialUnlocked=progress_.special();
         ++served_;
-        setToast("PESANAN DIANTAR  +" + std::to_string(price) + " KOIN", 2.0f);
+        setToast(progress_.level()>oldLevel?"LEVEL USAHA NAIK!":("PESANAN +"+std::to_string(price)+" K"+(tip?" | TIP +"+std::to_string(tip):"")),2.f);
         // The day continues until closing time even after reaching the target.
     }
     servingCustomer_ = -1;
@@ -515,6 +550,7 @@ void World::finishServe() {
 }
 
 void World::beginLeaving(Character& customer, bool angry) {
+    if(angry&&!closing())progress_.lostGuest(static_cast<int>(customer.npcStyle));
     if(cookingId_==customer.id)cookingId_=-1;
     if (customer.seat >= 0 &&
         customer.seat < static_cast<int>(tables_.size())) {
@@ -533,14 +569,16 @@ void World::beginLeaving(Character& customer, bool angry) {
 
 void World::spawnCustomer() {
     const int seat = freeTable();
-    if (seat < 0) return;
 
     Character customer;
     customer.id = nextId_++;
     customer.variant = 3;
     // Deterministic visual selection from unique id; no additional calls
     // to the simulation RNG (keeps the existing gameplay RNG sequence).
-    const unsigned visualRoll = (static_cast<unsigned>(customer.id) * 2654435761u) >> 27;
+    const unsigned roll=progression::hash(static_cast<unsigned>(customer.id)+static_cast<unsigned>(day_)*4099u);
+    unsigned visualRoll=(static_cast<unsigned>(customer.id)*2654435761u)>>27;
+    if(visualRoll<2&&currentEvent()!=progression::Event::Haunted&&roll%4!=0)visualRoll=2+roll%30;
+    if(currentEvent()==progression::Event::Haunted&&roll%3==0)visualRoll=roll%2;
     customer.npcStyle = visualRoll == 0 ? NpcStyle::Pocong :
                         visualRoll == 1 ? NpcStyle::Kuntilanak :
                         visualRoll < 6 ? NpcStyle::AnakSkena :
@@ -553,13 +591,18 @@ void World::spawnCustomer() {
                         visualRoll < 29 ? NpcStyle::Ojol : NpcStyle::PekerjaKantoran;
     customer.color = static_cast<int>(std::uniform_int_distribution<int>(0, 3)(rng_));
     customer.position = entrance_;
-    customer.target = tableSpot(tables_[static_cast<std::size_t>(seat)].position);
+    customer.target = seat>=0?tableSpot(tables_[static_cast<std::size_t>(seat)].position):entrance_;
     customer.state = CustomerState::WalkingIn;
     customer.seat = seat;
     customer.moving = true;
     customer.patience = kPatience;
     customer.heading = -2.35f;
-    customer.dish=static_cast<Dish>(visualRoll%4);
+    const auto& trait=progression::trait(static_cast<int>(customer.npcStyle));
+    customer.patience=trait.patience+(isRegular(customer)?progress_.regularBonus():0.f);
+    int preferred=roll%5!=0?trait.dish:static_cast<int>(roll%4);
+    if(currentEvent()==progression::Event::Rain&&roll%2==0)preferred=3;
+    if(progress_.special()&&preferred==3&&roll%3==0)preferred=4;
+    customer.dish=static_cast<Dish>(preferred);
     const bool ghost=customer.npcStyle==NpcStyle::Pocong||customer.npcStyle==NpcStyle::Kuntilanak;
     const bool motor=!ghost&&(customer.npcStyle==NpcStyle::AnakMotor||customer.npcStyle==NpcStyle::Ojol||visualRoll%3!=0);
     if(motor){
@@ -580,8 +623,14 @@ void World::spawnCustomer() {
         processParkingQueue();
         return;
     }
+    if(seat<0){
+        int waiting=0;for(const auto& c:characters_)waiting+=c.state==CustomerState::WaitingTable&&c.vehicleId<0;
+        if(waiting>=2)return;
+        customer.state=CustomerState::WaitingTable;customer.seat=-1;
+        customer.position=entrance_;customer.target=entrance_+glm::vec2{-1.2f*float(waiting+1),-2.f};
+    }
     characters_.push_back(customer);
-    tables_[static_cast<std::size_t>(seat)].guestId = customer.id;
+    if(seat>=0)tables_[static_cast<std::size_t>(seat)].guestId=customer.id;
 }
 
 int World::freeParkingSlot(bool car) const {
@@ -628,13 +677,13 @@ void World::resetValet(){
 void World::updateValet(float dt){
     if(valetPhase_==0)return;
     if(valetPhase_==3){
-        if(moveCharacter(valetWorker_,3.6f,dt)){resetValet();}
+        if(moveCharacter(valetWorker_,3.6f*progress_.valetRate(),dt)){resetValet();}
         return;
     }
     auto* c=findCharacter(valetCustomer_);auto* v=c?findVehicle(c->vehicleId):nullptr;
     if(!c||!v){if(activeDriver_==valetCustomer_)activeDriver_=-1;resetValet();return;}
     if(valetPhase_==1){
-        if(moveCharacter(valetWorker_,3.6f,dt)){
+        if(moveCharacter(valetWorker_,3.6f*progress_.valetRate(),dt)){
             valetPhase_=2;valetStage_=0;valetWorker_.position=v->position;
         }
         return;
@@ -643,7 +692,7 @@ void World::updateValet(float dt){
     // Pull forward out of the staging row, then use the shared side lane.
     const glm::vec2 waypoints[]={{v->position.x,20.75f},{22.1f,20.75f},{22.1f,slot.y+2.7f},{slot.x,slot.y+2.7f},slot};
     const auto target=waypoints[valetStage_];auto delta=target-v->position;
-    float len=glm::length(delta),step=std::min(len,4.f*dt);
+    float len=glm::length(delta),step=std::min(len,4.f*progress_.valetRate()*dt);
     if(len>.001f){v->heading=std::atan2(delta.x,delta.y);v->position+=delta/len*step;}
     valetWorker_.position=v->position;valetWorker_.heading=v->heading;
     if(len<=step+.001f){
@@ -659,15 +708,19 @@ void World::updateValet(float dt){
 }
 
 void World::updateKitchen(){
-    if(cookingId_>=0){auto* c=findCharacter(cookingId_);if(c&&c->state==CustomerState::Seated&&c->cookStarted)return;cookingId_=-1;}
+    cookingId_=-1;
+    int running=0;
+    for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::Seated&&c.cookStarted){++running;if(cookingId_<0)cookingId_=c.id;}
     if(closing())return;
     for(auto& c:characters_){
+        if(running>=progress_.stoves())break;
         if(c.player||c.state!=CustomerState::Seated||c.cookStarted)continue;
         const int dish=economy_.choose(static_cast<int>(c.dish));
         if(dish<0||!economy_.consume(dish)){
             ++economy_.today.stockLost;beginLeaving(c,true);setToast("BAHAN HABIS - PELANGGAN PULANG",2.f);continue;
         }
-        c.dish=static_cast<Dish>(dish);c.cookStarted=true;c.cookLeft=dishCook(c.dish);cookingId_=c.id;break;
+        c.dish=static_cast<Dish>(dish);c.cookStarted=true;c.cookLeft=dishCook(c.dish);
+        if(cookingId_<0)cookingId_=c.id;++running;
     }
 }
 
@@ -759,7 +812,7 @@ int World::freeTable() const {
 }
 
 float World::nextSpawnDelay() {
-    return std::uniform_real_distribution<float>(7.0f, 9.0f)(rng_);
+    return std::uniform_real_distribution<float>(6.0f, 9.0f)(rng_);
 }
 
 void World::setToast(const std::string& message, float seconds) {

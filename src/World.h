@@ -4,6 +4,7 @@
 #include "Iso.h"
 #include "ModularMap.h"
 #include "Economy.h"
+#include "Progression.h"
 #include "ParkingQueue.h"
 
 #include <glm/glm.hpp>
@@ -46,10 +47,10 @@ enum class CustomerState {
 
 enum class NpcStyle { Legacy, AnakSkena, Pocong, Kuntilanak, AnakMotor, IbuDaster, IbuHijab, AnakMuda, Mahasiswa, BapakTetangga, Ojol, PekerjaKantoran };
 
-enum class Dish { NasiGoreng, MieGoreng, Sate, Kopi };
-inline const char* dishName(Dish d){switch(d){case Dish::NasiGoreng:return "NASI GORENG";case Dish::MieGoreng:return "MIE GORENG";case Dish::Sate:return "SATE AYAM";default:return "KOPI";}}
-inline int dishPrice(Dish d){switch(d){case Dish::NasiGoreng:return 20;case Dish::MieGoreng:return 16;case Dish::Sate:return 25;default:return 10;}}
-inline float dishCook(Dish d){switch(d){case Dish::NasiGoreng:return 4.f;case Dish::MieGoreng:return 3.f;case Dish::Sate:return 6.f;default:return 2.f;}}
+enum class Dish { NasiGoreng, MieGoreng, Sate, Kopi, KopiGulaJawa };
+inline const char* dishName(Dish d){switch(d){case Dish::NasiGoreng:return "NASI GORENG";case Dish::MieGoreng:return "MIE GORENG";case Dish::Sate:return "SATE AYAM";case Dish::KopiGulaJawa:return "KOPI GULA JAWA";default:return "KOPI";}}
+inline int dishPrice(Dish d){switch(d){case Dish::NasiGoreng:return 20;case Dish::MieGoreng:return 16;case Dish::Sate:return 25;case Dish::KopiGulaJawa:return 14;default:return 10;}}
+inline float dishCook(Dish d){switch(d){case Dish::NasiGoreng:return 4.f;case Dish::MieGoreng:return 3.f;case Dish::Sate:return 6.f;case Dish::KopiGulaJawa:return 3.f;default:return 2.f;}}
 
 struct Character {
     Dish dish=Dish::NasiGoreng;
@@ -156,10 +157,17 @@ public:
     void newGame();
     const economy::State& inventory() const{return economy_;}
     economy::Report dailyReport() const{return economy_.report();}
-    bool supplierOpen() const{return supplierOpen_;}
+    bool supplierOpen() const{return supplierOpen_||managementOpen_;}
+    bool managementOpen()const{return managementOpen_;}
+    const progression::State& progress()const{return progress_;}
+    progression::Event currentEvent()const{return !buildActive_&&!closing()&&result_==ShiftResult::Playing?progression::event(day_,elapsed_):progression::Event::None;}
+    float daylight()const{return buildActive_?1.f:progression::daylight(elapsed_,shiftLength_,currentEvent());}
+    int todayTips()const{return todayTips_;}
+    int cookingCount()const{int n=0;for(const auto& c:characters_)n+=!c.player&&c.state==CustomerState::Seated&&c.cookStarted;return n;}
+    bool isRegular(const Character& c)const{return progress_.regular(static_cast<int>(c.npcStyle));}
     void openSupplier();
-    void closeSupplier(){supplierOpen_=false;buildMessage_="PERSIAPAN WARUNG";}
-    bool canOpenBusiness() const{return !supplierOpen_&&economy_.availableMenus()>0;}
+    void closeSupplier(){supplierOpen_=false;managementOpen_=false;buildMessage_="PERSIAPAN WARUNG";}
+    bool canOpenBusiness() const{return !supplierOpen_&&!managementOpen_&&economy_.availableMenus()>0;}
     void warnNoStock(){buildMessage_="STOK HABIS - BELI BAHAN DI SUPPLIER";}
     bool saveBusiness(bool nextDay=false) const;
     void checkpointNextDay(){if(!saveBusiness(true))setToast("GAGAL SIMPAN - COBA R",4.f);}
@@ -287,6 +295,10 @@ private:
     int parkingPaid_ = 0, parkingClerk_ = -1;
     map::Layout layout_;
     economy::State economy_;
+    progression::State progress_{};
+    bool managementOpen_=false,autoService_=false;
+    int todayTips_=0;
+    void managementClick(float x,float y);
     int parkingDialogFee_=2;
     Character valetWorker_{};
     int valetPhase_=0,valetStage_=0,valetCustomer_=-1,valetQueueIndex_=-1,cookingId_=-1;
