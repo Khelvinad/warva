@@ -42,7 +42,8 @@ public:
 
 private:
 
-    void buildEnvironment();
+    void buildEnvironment(const World& world);
+    int environmentRevision_ = -1;
     void buildDynamic(const World& world);
     void buildDecals(const World& world);
 

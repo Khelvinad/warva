@@ -88,7 +88,9 @@ int App::run() {
         const bool creditsKey = glfwGetKey(window_, GLFW_KEY_C) == GLFW_PRESS;
         const bool helpKey = glfwGetKey(window_, GLFW_KEY_S) == GLFW_PRESS;
         if (escape && !escapeDown_) {
-            if (menuPage_ == 2 || menuPage_ == 3 || menuPage_ == 4) menuPage_ = 1;
+            if(menuPage_==0) menuPage_=6;
+            else if(menuPage_==6) menuPage_=0;
+            else if (menuPage_ == 2 || menuPage_ == 3 || menuPage_ == 4 || menuPage_ == 5) menuPage_ = 1;
             else glfwSetWindowShouldClose(window_, GLFW_TRUE);
         }
         escapeDown_ = escape;
@@ -105,9 +107,14 @@ int App::run() {
             accumulator = 0.0;
         }
         restartDown_ = restartNow;
+        auto edge=[&](int key,bool& prev){bool now=glfwGetKey(window_,key)==GLFW_PRESS;bool fire=now&&!prev;prev=now;return fire;};
+        static bool pDown=false,wDown=false,tabDown=false,hDown=false;
+        const bool p=edge(GLFW_KEY_P,pDown),w=edge(GLFW_KEY_W,wDown),tab=edge(GLFW_KEY_TAB,tabDown),help=edge(GLFW_KEY_H,hDown);
+        if(menuPage_==0){if(p)world_.expand(true);if(w)world_.expand(false);if(tab)world_.toggleCamera();}
+        else if(menuPage_==1&&help)menuPage_=5;
 
         const auto startGame = [&]() {
-            world_.restart();
+            world_.newGame();
             accumulator = 0.0;
             menuPage_ = 0;
         };
@@ -131,7 +138,8 @@ int App::run() {
                 };
                 if (input_.consumeClick()) {
                     if (menuPage_==1) {
-                        if (inside(490,321,300,58)) menuPage_=4;
+                        if (inside(310,633,660,38)) menuPage_=5;
+                        else if (inside(490,321,300,58)) menuPage_=4;
                         else if (inside(490,397,300,58)) menuPage_=3;
                         else if (inside(490,473,300,58)) menuPage_=2;
                         else if (inside(490,549,300,58))
@@ -139,7 +147,10 @@ int App::run() {
                     } else if (menuPage_==4) {
                         if (inside(260,155,340,406)) world_.selectPlayer(0);
                         else if (inside(680,155,340,406)) world_.selectPlayer(1);
-                        else if (inside(480,590,320,60)) menuPage_=0;
+                        else if (inside(480,590,320,60)) startGame();
+                    } else if(menuPage_==6){
+                        if(inside(480,398,320,58))menuPage_=0;
+                        else if(inside(480,478,320,58))menuPage_=1;
                     } else if (inside(530,633,220,48)) menuPage_=1;
                     else if (menuPage_==3 && inside(408,393,464,58)) toggleFullscreen();
                     else if (menuPage_==3 && inside(408,474,464,58))
@@ -148,8 +159,9 @@ int App::run() {
                 if (menuPage_ == 4) {
                     if (glfwGetKey(window_,GLFW_KEY_LEFT)==GLFW_PRESS || glfwGetKey(window_,GLFW_KEY_A)==GLFW_PRESS) world_.selectPlayer(0);
                     if (glfwGetKey(window_,GLFW_KEY_RIGHT)==GLFW_PRESS || glfwGetKey(window_,GLFW_KEY_D)==GLFW_PRESS) world_.selectPlayer(1);
-                    if (enter && !enterDown_) menuPage_=0;
-                } else if (menuPage_ == 1 && enter && !enterDown_) menuPage_ = 4;
+                    if (enter && !enterDown_) startGame();
+                } else if (menuPage_ == 6 && enter && !enterDown_) menuPage_=0;
+                else if (menuPage_ == 1 && enter && !enterDown_) menuPage_ = 4;
                 if (menuPage_ == 1 && creditsKey) menuPage_ = 2;
                 if (menuPage_ == 1 && helpKey) menuPage_ = 3;
             }

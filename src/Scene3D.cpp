@@ -320,7 +320,7 @@ Look lookFor(int color, bool staff) {
 void addVoxelNpc(Mesh& mesh, const npc::Face* faces, std::size_t count,
                  glm::vec3 base, float yaw, float phase, bool moving,
                  bool seated, bool ghost, bool attendant, bool floating = false) {
-    constexpr float scale = 0.80f;
+    constexpr float scale = 0.93f; // WARVA visual V1: NPC visibility
     if (floating) base.y += 0.12f + 0.055f * std::sin(phase);
     else if (ghost) base.y += moving ? 0.08f + 0.19f * std::abs(std::sin(phase)) : 0.04f;
     for (std::size_t i = 0; i < count; ++i) {
@@ -383,9 +383,9 @@ void addCharacter(Mesh& mesh, const World& world, const Character& character) {
         if (character.state == CustomerState::OrderReady) {
             const float bob = 0.08f + std::sin(world.elapsed()*4.5f +
                 static_cast<float>(character.id))*0.06f;
-            addBox(mesh, base+glm::vec3(0.0f,2.16f+bob,0.0f),
+            addBox(mesh, base+glm::vec3(0.0f,2.55f+bob,0.0f),
                    {0.075f,0.075f,0.075f},{1.0f,0.80f,0.32f},1.0f,1.0f);
-            addBox(mesh, base+glm::vec3(0.0f,2.16f+bob,0.0f),
+            addBox(mesh, base+glm::vec3(0.0f,2.55f+bob,0.0f),
                    {0.11f,0.02f,0.02f},{1.0f,0.92f,0.60f},1.0f,1.0f);
         }
         return;
@@ -474,70 +474,105 @@ void addCharacter(Mesh& mesh, const World& world, const Character& character) {
     }
 }
 
-void addTable(Mesh& mesh, const Table& table) {
-    const glm::vec3 base = tileToWorld(table.position);
-    addCylinderY(mesh, base, 0.68f, 0.10f, 8, kWoodDark);
-    addCylinderY(mesh, base, 0.07f, 0.34f, 10, kWoodDark);
-    addCylinderY(mesh, {base.x, 0.68f, base.z}, 0.10f, 0.64f, 14,
-                 {0.62f, 0.44f, 0.25f});
-    addCylinderY(mesh, {base.x, 0.78f, base.z}, 0.03f, 0.58f, 14,
-                 {0.72f, 0.52f, 0.30f});
-
-    const glm::vec2 offsets[4] = {{0.0f, 0.95f}, {0.0f, -0.95f},
-                                  {0.95f, 0.0f}, {-0.95f, 0.0f}};
-    for (const glm::vec2& offset : offsets) {
-        const glm::vec3 seat{base.x + offset.x, 0.0f, base.z + offset.y};
-        addCylinderY(mesh, seat, 0.40f, 0.05f, 6, kWoodDark);
-        addCylinderY(mesh, {seat.x, 0.40f, seat.z}, 0.07f, 0.21f, 10,
-                     {0.50f, 0.34f, 0.20f});
+void addTable(Mesh& mesh, const Table& table, const Character* guest) {
+    const glm::vec3 b = tileToWorld(table.position);
+    auto box = [&](float x,float y,float z,float hx,float hy,float hz,glm::vec3 c) {
+        addBox(mesh,b+glm::vec3{x,y,z},{hx,hy,hz},c);
+    };
+    const glm::vec3 dark{.36f,.22f,.13f}, wood{.65f,.43f,.24f};
+    for(float x : {-.45f,.45f}) for(float z : {-.45f,.45f})
+        box(x,.39f,z,.065f,.39f,.065f,dark);
+    box(0,.69f,0,.57f,.075f,.57f,dark);
+    for(int i=0;i<5;++i) {
+        const float x=-.48f+i*.24f;
+        box(x,.78f,0,.117f,.035f,.60f,wood*(i%2==0?1.08f:.96f));
+        box(x-.065f,.817f,.15f,.018f,.002f,.29f,wood*.83f);
     }
-
-    if (table.guestId >= 0) {
-        addCylinderY(mesh, {base.x - 0.18f, 0.81f, base.z + 0.10f}, 0.025f,
-                     0.13f, 10, {0.84f, 0.82f, 0.74f});
-        addCylinderY(mesh, {base.x + 0.18f, 0.81f, base.z - 0.06f}, 0.09f, 0.045f,
-                     8, {0.72f, 0.44f, 0.20f});
+    for (const glm::vec2& offset : {glm::vec2{0,.95f},glm::vec2{0,-.95f},
+                                    glm::vec2{.95f,0},glm::vec2{-.95f,0}}) {
+        for(float x : {-.145f,.145f}) for(float z : {-.145f,.145f})
+            box(offset.x+x,.20f,offset.y+z,.045f,.20f,.045f,dark);
+        box(offset.x,.43f,offset.y,.215f,.045f,.215f,wood);
+        box(offset.x,.478f,offset.y,.18f,.003f,.025f,wood*.80f);
+    }
+    box(-.38f,.89f,-.36f,.052f,.075f,.052f,{.63f,.18f,.12f});
+    box(-.38f,.975f,-.36f,.055f,.015f,.055f,{.89f,.73f,.37f});
+    box(-.23f,.89f,-.36f,.052f,.075f,.052f,{.27f,.19f,.12f});
+    box(-.23f,.975f,-.36f,.055f,.015f,.055f,{.92f,.79f,.49f});
+    box(.34f,.85f,-.34f,.14f,.035f,.10f,{.26f,.47f,.38f});
+    box(.34f,.89f,-.34f,.09f,.012f,.07f,{.92f,.88f,.75f});
+    if(guest && guest->state==CustomerState::Eating){
+        if(guest->dish==Dish::Kopi){
+            box(0,.89f,.10f,.075f,.075f,.075f,{.92f,.86f,.72f});
+            box(0,.968f,.10f,.06f,.008f,.06f,{.25f,.12f,.07f});
+            box(.085f,.89f,.10f,.018f,.04f,.035f,{.92f,.86f,.72f});
+        }else{
+            box(0,.832f,.10f,.20f,.016f,.17f,{.87f,.85f,.70f});
+            if(guest->dish==Dish::NasiGoreng){
+                box(-.035f,.865f,.10f,.12f,.026f,.10f,{.74f,.48f,.22f});
+                box(.075f,.893f,.09f,.05f,.012f,.05f,{.99f,.94f,.76f});
+                box(.075f,.909f,.09f,.022f,.008f,.022f,{.98f,.69f,.18f});
+            }else if(guest->dish==Dish::MieGoreng){
+                for(int i=0;i<5;++i)box(-.12f+i*.055f,.862f,.10f,.023f,.018f,.095f,{.83f,.58f,.24f});
+                box(.05f,.886f,.07f,.04f,.012f,.033f,{.35f,.60f,.25f});
+            }else{
+                for(int i=0;i<3;++i){float x=-.10f+i*.09f;
+                    box(x,.856f,.10f,.009f,.006f,.16f,{.81f,.64f,.33f});
+                    for(int j=0;j<3;++j)box(x,.878f,.03f+j*.06f,.028f,.019f,.026f,{.57f,.30f,.14f});
+                }
+            }
+        }
     }
 }
 
 void addPlant(Mesh& mesh, const glm::vec3& base, int variant) {
-    addCylinderY(mesh, base, 0.32f, 0.24f, 8, {0.46f, 0.24f, 0.15f});
-    const glm::vec3 leaves = variant == 1 ? glm::vec3{0.22f, 0.42f, 0.24f}
-                                          : glm::vec3{0.27f, 0.48f, 0.26f};
-    addSphere(mesh, {base.x, 0.66f, base.z}, 0.30f, 7, 4, leaves);
-    addSphere(mesh, {base.x + 0.20f, 0.82f, base.z - 0.10f}, 0.22f, 6, 4,
-              leaves * 1.12f);
-    addSphere(mesh, {base.x - 0.18f, 0.86f, base.z + 0.08f}, 0.20f, 6, 4,
-              leaves * 0.92f);
+    auto b=[&](float x,float y,float z,float hx,float hy,float hz,glm::vec3 c){
+        addBox(mesh,base+glm::vec3{x,y,z},{hx,hy,hz},c);
+    };
+    b(0,.075f,0,.19f,.075f,.19f,{.52f,.26f,.15f});
+    b(0,.22f,0,.23f,.14f,.23f,{.69f,.35f,.20f});
+    b(0,.345f,0,.25f,.045f,.25f,{.83f,.44f,.25f});
+    b(0,.393f,0,.195f,.008f,.195f,{.27f,.18f,.12f});
+    b(0,.58f,0,.045f,.19f,.045f,{.34f,.40f,.17f});
+    const glm::vec3 green=variant==1?glm::vec3{.37f,.63f,.28f}:glm::vec3{.27f,.53f,.29f};
+    b(0,.70f,0,.20f,.12f,.18f,green);
+    b(-.20f,.78f,.06f,.16f,.10f,.15f,green*.88f);
+    b(.19f,.85f,-.08f,.15f,.105f,.14f,green*1.12f);
+    b(-.04f,.95f,.035f,.14f,.10f,.13f,green*1.24f);
+    b(.10f,.65f,.18f,.14f,.085f,.12f,green*.96f);
 }
 
 void addBarrel(Mesh& mesh, const glm::vec3& base) {
-    addCylinderY(mesh, base, 0.74f, 0.29f, 12, {0.40f, 0.26f, 0.15f});
-    addCylinderY(mesh, {base.x, base.y + 0.14f, base.z}, 0.05f, 0.305f, 12,
-                 {0.22f, 0.20f, 0.19f});
-    addCylinderY(mesh, {base.x, base.y + 0.56f, base.z}, 0.05f, 0.305f, 12,
-                 {0.22f, 0.20f, 0.19f});
-    addCylinderY(mesh, {base.x, base.y + 0.74f, base.z}, 0.02f, 0.285f, 12,
-                 {0.34f, 0.22f, 0.13f});
+    auto b=[&](float x,float y,float z,float hx,float hy,float hz,glm::vec3 c){
+        addBox(mesh,base+glm::vec3{x,y,z},{hx,hy,hz},c);
+    };
+    b(0,.37f,0,.27f,.37f,.27f,{.51f,.35f,.22f});
+    for(float y : {.12f,.61f}) b(0,y,0,.29f,.045f,.29f,{.25f,.26f,.24f});
+    b(0,.75f,0,.28f,.035f,.28f,{.64f,.45f,.27f});
+    for(float x : {-.15f,.03f,.17f}) b(x,.37f,.272f,.013f,.19f,.005f,{.36f,.23f,.15f});
+    b(.12f,.40f,.279f,.045f,.11f,.005f,{.66f,.47f,.29f});
 }
 
 void addCrate(Mesh& mesh, const glm::vec3& base, int variant) {
-    const glm::vec3 color = variant == 1 ? glm::vec3{0.50f, 0.36f, 0.20f}
-                                         : glm::vec3{0.44f, 0.31f, 0.18f};
-    addBox(mesh, {base.x, base.y + 0.31f, base.z}, {0.38f, 0.31f, 0.38f}, color);
-    addBox(mesh, {base.x, base.y + 0.60f, base.z}, {0.40f, 0.035f, 0.40f},
-           kWoodDark);
-    addBox(mesh, {base.x, base.y + 0.31f, base.z + 0.39f},
-           {0.40f, 0.035f, 0.02f}, kWoodDark);
-    addBox(mesh, {base.x, base.y + 0.31f, base.z}, {0.40f, 0.035f, 0.02f},
-           kWoodDark);
+    const glm::vec3 wood=variant==1?glm::vec3{.67f,.49f,.26f}:glm::vec3{.57f,.39f,.22f};
+    auto b=[&](float x,float y,float z,float hx,float hy,float hz,glm::vec3 c){
+        addBox(mesh,base+glm::vec3{x,y,z},{hx,hy,hz},c);
+    };
+    b(0,.30f,0,.37f,.30f,.37f,wood*.68f);
+    for(int i=0;i<4;++i) {
+        float y=.085f+i*.145f;
+        b(0,y,.375f,.36f,.063f,.013f,wood*(i%2?1.03f:.92f));
+        b(.375f,y,0,.013f,.063f,.36f,wood*.91f);
+    }
+    for(float x:{-.32f,.32f}) b(x,.31f,.396f,.035f,.31f,.02f,wood*.76f);
+    for(int i=0;i<4;++i) b(-.2775f+i*.185f,.61f,0,.09f,.02f,.37f,wood);
 }
 
 void addMotorcycle(Mesh& mesh, const glm::vec3& base) {
     addCylinderX(mesh, {base.x, base.y + 0.32f, base.z + 0.48f}, 0.055f, 0.30f,
-                 12, {0.10f, 0.09f, 0.09f});
+                 8, {0.10f, 0.09f, 0.09f});
     addCylinderX(mesh, {base.x, base.y + 0.32f, base.z - 0.50f}, 0.055f, 0.30f,
-                 12, {0.10f, 0.09f, 0.09f});
+                 8, {0.10f, 0.09f, 0.09f});
     addCylinderX(mesh, {base.x, base.y + 0.32f, base.z + 0.48f}, 0.06f, 0.12f,
                  8, kMetal);
     addCylinderX(mesh, {base.x, base.y + 0.32f, base.z - 0.50f}, 0.06f, 0.12f,
@@ -552,15 +587,30 @@ void addMotorcycle(Mesh& mesh, const glm::vec3& base) {
                {base.x + 0.24f, base.y + 0.98f, base.z - 0.44f}, 0.025f, kMetal);
     addBox(mesh, {base.x, base.y + 0.93f, base.z - 0.52f},
            {0.07f, 0.07f, 0.05f}, kWarmGlow, 1.0f, 0.7f);
+    // Voxel panels and contrasting highlights on the original motorcycle.
+    addBox(mesh,base+glm::vec3{0,.67f,-.16f},{.17f,.04f,.22f},{.40f,.12f,.10f});
+    addBox(mesh,base+glm::vec3{0,.88f,.15f},{.13f,.035f,.18f},{.20f,.19f,.18f});
+    for(float x:{-.155f,.155f}) {
+        addBox(mesh,base+glm::vec3{x,.77f,-.12f},{.009f,.055f,.14f},{.80f,.31f,.20f});
+        addBox(mesh,base+glm::vec3{x,.49f,.24f},{.032f,.04f,.19f},{.32f,.33f,.34f});
+    }
+    addBox(mesh,base+glm::vec3{0,.79f,.59f},{.10f,.04f,.02f},{.76f,.18f,.12f},1.0f,.30f);
 }
 
 void addTree(Mesh& mesh, float x, float z, float scale) {
-    addCylinderY(mesh, {x, 0.0f, z}, 1.05f * scale, 0.13f * scale, 7,
-                 {0.30f, 0.21f, 0.13f});
-    addConeY(mesh, {x, 0.85f * scale, z}, 0.95f * scale, 1.7f * scale, 8,
-             {0.18f, 0.33f, 0.21f});
-    addConeY(mesh, {x, 1.72f * scale, z}, 0.68f * scale, 1.35f * scale, 8,
-             {0.22f, 0.39f, 0.24f});
+    auto b=[&](float dx,float y,float dz,float hx,float hy,float hz,glm::vec3 c){
+        addBox(mesh,{x+dx*scale,y*scale,z+dz*scale},
+               {hx*scale,hy*scale,hz*scale},c);
+    };
+    b(0,.72f,0,.16f,.72f,.16f,{.41f,.28f,.17f});
+    b(.13f,.65f,.04f,.045f,.52f,.05f,{.53f,.36f,.21f});
+    b(0,1.46f,0,.64f,.28f,.63f,{.24f,.43f,.24f});
+    b(-.42f,1.85f,.08f,.56f,.32f,.48f,{.31f,.54f,.28f});
+    b(.40f,1.91f,-.12f,.52f,.36f,.55f,{.28f,.49f,.25f});
+    b(.08f,2.29f,.07f,.56f,.32f,.53f,{.38f,.60f,.31f});
+    b(-.19f,2.65f,-.10f,.35f,.22f,.35f,{.44f,.66f,.33f});
+    b(.51f,2.20f,.22f,.20f,.18f,.23f,{.40f,.63f,.31f});
+    b(-.57f,2.03f,.47f,.23f,.18f,.13f,{.37f,.59f,.30f});
 }
 
 void addFence(Mesh& mesh, float x, float z0, float z1) {
@@ -630,6 +680,15 @@ void addParkedCar(Mesh& mesh, const glm::vec3& base) {
            {0.30f, 0.08f, 0.02f}, kWarmGlow, 1.0f, 0.8f);
     addBox(mesh, {base.x, base.y + 0.44f, base.z - 0.93f},
            {0.26f, 0.07f, 0.02f}, {0.62f, 0.18f, 0.14f}, 1.0f, 0.4f);
+    // Dark window bands, pixel trim and bumpers on the existing car.
+    for(float x:{-.405f,.405f}) {
+        addBox(mesh,base+glm::vec3{x,.79f,-.34f},{.008f,.13f,.19f},{.16f,.25f,.31f});
+        addBox(mesh,base+glm::vec3{x,.79f,.09f},{.008f,.13f,.18f},{.20f,.29f,.36f});
+        addBox(mesh,base+glm::vec3{x,.49f,.05f},{.008f,.025f,.12f},{.61f,.70f,.72f});
+    }
+    addBox(mesh,base+glm::vec3{0,.80f,.37f},{.35f,.13f,.014f},{.15f,.24f,.30f});
+    addBox(mesh,base+glm::vec3{0,.30f,.94f},{.46f,.055f,.035f},{.23f,.25f,.25f});
+    addBox(mesh,base+glm::vec3{0,.35f,.98f},{.14f,.045f,.008f},{.76f,.74f,.65f});
 }
 
 void addParkingBooth(Mesh& mesh, float x, float z) {
@@ -646,6 +705,13 @@ void addParkingBooth(Mesh& mesh, float x, float z) {
            kPaint, 1.0f, -1.0f);
     addBox(mesh, {x - 0.02f, 1.46f, z + 0.60f}, {0.10f, 0.025f, 0.005f},
            kPaint, 1.0f, -1.0f);
+    // Timber boards and a stepped roof on the existing parking booth.
+    for(int i=0;i<5;++i) {
+        float dx=-.56f+i*.28f;
+        addBox(mesh,{x+dx,.29f,z+.601f},{.13f,.19f,.014f},
+               i%2?glm::vec3{.64f,.43f,.24f}:glm::vec3{.54f,.34f,.19f});
+        addBox(mesh,{x+dx,1.425f,z},{.133f,.045f,.69f},{.43f,.24f,.16f});
+    }
 }
 
 void addParkingSign(Mesh& mesh, float x, float z) {
@@ -746,25 +812,34 @@ void main() {
     vec3 sunDir = normalize(vec3(-0.45, 0.80, 0.40));
     float diff = max(dot(n, sunDir), 0.0);
 
-    vec3 skyAmbient = vec3(0.33, 0.40, 0.58);
-    vec3 groundAmbient = vec3(0.46, 0.31, 0.20);
+    // WARVA visual V1: brighter, quantized environmental light.
+    vec3 skyAmbient = vec3(0.62, 0.68, 0.78);
+    vec3 groundAmbient = vec3(0.55, 0.48, 0.39);
     vec3 ambient = mix(groundAmbient, skyAmbient,
-                       clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * 0.60;
-    vec3 lit = vColor * (ambient + vec3(1.05, 0.84, 0.60) * diff * 0.95);
+                       clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    float band = floor(diff * 4.0 + 0.0001) / 4.0;
+    // Broad pixel clusters in world coordinates; no shimmer from camera motion.
+    vec3 an = abs(n);
+    vec2 surface = an.y >= max(an.x,an.z) ? vWorld.xz :
+                   (an.x >= an.z ? vWorld.zy : vWorld.xy);
+    vec2 cell = floor(surface * 8.0);
+    float h = fract(sin(dot(cell,vec2(12.9898,78.233))) * 43758.5453);
+    float grain = h < .10 ? .92 : (h > .93 ? 1.055 : 1.0);
+    vec3 lit = vColor * grain * (ambient + vec3(.49,.44,.36)*band);
 
-    vec3 lampPos = vec3(-4.5, 2.1, -4.6);
+    vec3 lampPos = vec3(-6.8, 2.8, -2.9);
     vec3 lampDelta = lampPos - vWorld;
     float lampDist = max(length(lampDelta), 0.001);
     float falloff = 1.0 / (1.0 + 0.20 * lampDist * lampDist);
-    lit += vColor * vec3(1.0, 0.50, 0.20) * falloff * 2.4 *
+    lit += vColor * vec3(1.0, 0.50, 0.20) * falloff * 0.75 *
            max(dot(n, lampDelta / lampDist), 0.0);
 
     float rim = pow(1.0 - max(dot(n, toEye), 0.0), 3.0);
     lit += vec3(0.95, 0.72, 0.45) * rim * 0.10;
 
     vec3 shaded = mix(lit, vColor * 1.8 + 0.10, clamp(vEmissive, 0.0, 1.0));
-    float fog = smoothstep(18.0, 44.0, length(uEye - vWorld));
-    vec3 color = mix(shaded, vec3(0.17, 0.15, 0.24), fog * 0.85);
+    float fog = smoothstep(25.0, 54.0, length(uEye - vWorld));
+    vec3 color = mix(shaded, vec3(0.17, 0.15, 0.24), fog * 0.55);
     FragColor = vec4(color, vAlpha);
 }
 )GLSL";
@@ -832,8 +907,7 @@ void main() {
 
     if (!createBuffers(error)) return false;
 
-    buildEnvironment();
-    upload(staticVao_, staticVbo_, staticMesh_, GL_STATIC_DRAW);
+    environmentRevision_ = -1; // rebuilt from the actual world on first render
     return true;
 }
 
@@ -909,128 +983,141 @@ void Scene3D::drawMesh(GLuint vao, std::size_t vertexCount) {
     glBindVertexArray(0);
 }
 
-void Scene3D::buildEnvironment() {
+void Scene3D::buildEnvironment(const World& world) {
     staticMesh_.clear();
-
-    // Ground and courtyard.
-    addBox(staticMesh_, {0.0f, -0.34f, 0.0f}, {46.0f, 0.30f, 46.0f},
-           {0.20f, 0.26f, 0.18f});
-    addBox(staticMesh_, {0.0f, -0.06f, 0.0f}, {7.16f, 0.07f, 7.16f},
-           {0.22f, 0.17f, 0.12f});
-    for (int ty = 0; ty < kGridSize; ++ty) {
-        for (int tx = 0; tx < kGridSize; ++tx) {
-            const float wx = static_cast<float>(tx) - kGridCenter + 0.5f;
-            const float wz = static_cast<float>(ty) - kGridCenter + 0.5f;
-            const int shade = (tx * 7 + ty * 13) % 3;
-            const glm::vec3 color =
-                glm::vec3{0.44f, 0.37f, 0.27f} +
-                glm::vec3{0.03f, 0.025f, 0.018f} * static_cast<float>(shade);
-            addBox(staticMesh_, {wx, 0.012f, wz}, {0.465f, 0.014f, 0.465f},
-                   color);
+    // WARVA MAP REDESIGN V4: compact roadside pavilion, landscaped forecourt.
+    const auto& l=world.layout();
+    auto box=[&](float x,float y,float z,float hx,float hy,float hz,glm::vec3 c,float e=0.f){addBox(staticMesh_,tileToWorld({x,z},y),{hx,hy,hz},c,1.f,e);};
+    auto rect=[&](map::Rect r,float y,float h,glm::vec3 c){box((r.x0+r.x1)*.5f,y,(r.z0+r.z1)*.5f,(r.x1-r.x0)*.5f,h,(r.z1-r.z0)*.5f,c);};
+    const glm::vec3 wood{.43f,.25f,.14f}, honey{.68f,.43f,.23f}, cream{.83f,.76f,.57f}, green{.20f,.43f,.36f}, clay{.70f,.29f,.17f}, dark{.22f,.18f,.16f}, metal{.48f,.53f,.53f};
+    // WARVA V4.1 CONTINUOUS WORLD: scenery beyond the buildable plot.
+    // Keep map::size and all collision coordinates unchanged.
+    box(12,-.31f,12,128,.30f,128,{.29f,.39f,.23f});
+    // Sparse flat grass patches outside the simulation. Never cover the road.
+    for(int z=-42;z<66;z+=2)for(int x=-42;x<66;x+=2){
+        if(x>=0&&x<24&&z>=0&&z<24)continue;
+        if(z>=18&&z<=26)continue;
+        unsigned h=static_cast<unsigned>(x+80)*73856093u ^ static_cast<unsigned>(z+80)*19349663u;
+        if(h%7u==0u)box(x+.5f,-.006f,z+.5f,.48f,.006f,.34f,{.32f,.43f,.25f});
+    }
+    // Pixel clusters in grass, not noisy one-pixel speckles.
+    for(int z=0;z<24;++z)for(int x=0;x<24;++x)if((x*19+z*13)%7==0){box(x+.5f,-.006f,z+.5f,.36f,.006f,.23f,{.35f,.46f,.27f});box(x+.18f,-.005f,z+.72f,.13f,.006f,.12f,{.32f,.43f,.25f});}
+    // Road extends past the camera's visible footprint in both directions.
+    constexpr float roadLeft=-112.f, roadRight=136.f;
+    const glm::vec3 roadColor{.20f,.23f,.26f}, shoulder{.62f,.59f,.48f};
+    rect({roadLeft,map::road.z0,roadRight,map::road.z1},.005f,.035f,roadColor);
+    // Leave openings for the pedestrian path and parking driveway.
+    rect({roadLeft,19.45f,12.7f,20},.008f,.025f,shoulder);
+    rect({15.1f,19.45f,21.5f,20},.008f,.025f,shoulder);
+    rect({23,19.45f,roadRight,20},.008f,.025f,shoulder);
+    rect({roadLeft,24,roadRight,24.55f},.008f,.025f,shoulder);
+    // Continuous center dashes and solid outer edge on the far shoulder.
+    for(float x=roadLeft+1.1f;x<roadRight-.57f;x+=2.2f)
+        box(x,.045f,22.f,.57f,.005f,.035f,{.89f,.80f,.54f},-1.f);
+    box((roadLeft+roadRight)*.5f,.045f,23.78f,(roadRight-roadLeft)*.5f,.005f,.027f,{.72f,.73f,.66f});
+    // Two surface materials: small checker-edged terrazzo, staggered courtyard pavers.
+    auto paving=[&](map::Rect r,bool indoor){
+        rect(r,.003f,.012f,indoor?glm::vec3{.54f,.43f,.30f}:glm::vec3{.36f,.35f,.31f});
+        const float step=indoor?.75f:.60f;
+        for(float z=r.z0;z<r.z1-.001f;z+=step)for(float x=r.x0;x<r.x1-.001f;x+=step){
+            float w=std::min(step,r.x1-x),d=std::min(step,r.z1-z);if(w<.035f||d<.035f)continue;
+            int tone=(int(x*7)+int(z*13))%4;
+            glm::vec3 c=indoor?glm::vec3{.81f,.72f,.55f}:glm::vec3{.61f,.59f,.51f};
+            box(x+w*.5f,.017f,z+d*.5f,w*.5f-.006f,.003f,d*.5f-.006f,c*(.92f+.035f*tone));
         }
+    };
+    auto asphalt=[&](map::Rect r){rect(r,.015f,.020f,{.31f,.35f,.36f});for(float z=r.z0+.5f;z<r.z1;z+=1.f)for(float x=r.x0+.5f;x<r.x1;x+=1.f)if((int(x)*3+int(z)*5)%5==0)box(x,.036f,z,.28f,.001f,.19f,{.34f,.38f,.38f});};
+    auto shrub=[&](float x,float z,float s){box(x,.15f*s,z,.25f*s,.15f*s,.22f*s,{.25f,.39f,.20f});box(x-.12f*s,.32f*s,z,.22f*s,.15f*s,.18f*s,{.38f,.54f,.25f});box(x+.14f*s,.24f*s,z+.1f*s,.19f*s,.12f*s,.17f*s,{.47f,.61f,.29f});};
+    // Brick planter / tropical broad-leaf foliage; use only blocked positions.
+    auto planter=[&](float x,float z){box(x,.16f,z,.28f,.16f,.28f,clay*.8f);box(x,.33f,z,.31f,.04f,.31f,clay);box(x,.38f,z,.24f,.015f,.24f,dark);box(x,.64f,z,.045f,.27f,.045f,wood);for(int i=0;i<3;++i){float y=.57f+i*.19f;box(x+.15f,y,z,.18f,.045f,.10f,green*1.35f);box(x-.15f,y+.08f,z,.18f,.045f,.10f,green*1.15f);box(x,y+.10f,z+.13f,.10f,.04f,.16f,green*1.5f);}};
+    auto sign=[&](float x,float y,float z,const char* word,int n,float scale,glm::vec3 bg){
+        const float half=(n*6-1)*scale*.5f;box(x,y,z,half+.14f,3.5f*scale+.12f,.055f,wood);box(x,y,z+.059f,half+.08f,3.5f*scale+.065f,.005f,bg);
+        auto glyph=[](char c)->const char*{switch(c){
+            case 'W':return "10001100011000110101101011010101010";case 'A':return "01110100011000111111100011000110001";case 'R':return "11110100011000111110101001001010001";case 'V':return "10001100011000110001100010101000100";
+            case 'P':return "11110100011000111110100001000010000";case 'K':return "10001100101010011000101001001010001";case 'I':return "11111001000010000100001000010011111";
+            case 'L':return "10000100001000010000100001000011111";case 'H':return "10001100011000111111100011000110001";case 'N':return "10001110011010110011100011000110001";
+            case 'M':return "10001110111010110101100011000110001";case 'E':return "11111100001000011110100001000011111";case 'U':return "10001100011000110001100011000101110";case 'D':return "11110100011000110001100011000111110";
+            default:return "00000000000000000000000000000000000";}};
+        for(int i=0;i<n;++i)for(int row=0;row<7;++row)for(int col=0;col<5;++col)if(glyph(word[i])[row*5+col]=='1')box(x-half+(i*6+col+.5f)*scale,y+(3-row)*scale,z+.068f,scale*.48f,scale*.48f,.003f,{.98f,.89f,.65f},-1.f);
+    };
+    auto locked=[&](map::Rect r){
+        rect(r,.005f,.01f,{.43f,.43f,.27f});
+        for(float x=r.x0+.35f;x<r.x1-.2f;x+=1.2f){box(x,.25f,r.z0+.17f,.06f,.25f,.06f,wood);box(x,.25f,r.z1-.17f,.06f,.25f,.06f,wood);}
+        for(float z=r.z0+.7f;z<r.z1-.3f;z+=1.4f){box(r.x0+.16f,.25f,z,.06f,.25f,.06f,wood);box(r.x1-.16f,.25f,z,.06f,.25f,.06f,wood);}
+        for(float y:{.17f,.38f}){box((r.x0+r.x1)*.5f,y,r.z0+.17f,(r.x1-r.x0)*.5f-.13f,.035f,.032f,honey);box((r.x0+r.x1)*.5f,y,r.z1-.17f,(r.x1-r.x0)*.5f-.13f,.035f,.032f,honey);box(r.x0+.16f,y,(r.z0+r.z1)*.5f,.032f,.035f,(r.z1-r.z0)*.5f-.14f,honey);box(r.x1-.16f,y,(r.z0+r.z1)*.5f,.032f,.035f,(r.z1-r.z0)*.5f-.14f,honey);}
+        for(float x=r.x0+.7f;x<r.x1-.5f;x+=1.15f){shrub(x,r.z0+.7f,.75f);if(int(x)%3==0)shrub(x,r.z1-.7f,.9f);}
+        float x=(r.x0+r.x1)*.5f,z=r.z1-.55f;box(x,.43f,z,.06f,.43f,.06f,wood);sign(x,.95f,z,"LAHAN",5,.045f,green);
+        auto p=tileToWorld({r.x0+1.5f,r.z0+1.7f});addTree(staticMesh_,p.x,p.z,.58f);
+    };
+    paving(map::dining,true);asphalt(map::parking);
+    if(l.moreDining)paving(map::diningExtra,true);else locked(map::diningExtra);
+    if(l.moreParking)asphalt(map::parkingExtra);else locked(map::parkingExtra);
+    paving({5,16.5f,15.1f,19.45f},false);paving({12.5f,11.5f,15,16.5f},false);paving({12.7f,19.45f,15.1f,20},false);
+    asphalt({16.9f,17,21.5f,19.45f});asphalt({21.5f,9,23,20});if(l.moreParking)asphalt({21.5f,3,23,9});
+    for(float z=9.5f;z<20;z+=1.2f)box(22.78f,.04f,z,.023f,.003f,.30f,{.76f,.74f,.60f},-1.f);
+    // Wall silhouettes: masonry plinth, open timber lattice windows and substantial eaves.
+    for(auto wall:l.walls()){
+        const bool along=wall.x1-wall.x0>wall.z1-wall.z0;
+        const bool tall=(!along&&wall.x0<2.1f)||(along&&wall.z0<8.1f);
+        const float len=along?wall.x1-wall.x0:wall.z1-wall.z0;
+        if(tall){
+            rect(wall,.26f,.26f,green);rect(wall,.54f,.035f,honey);
+            // Solid lower wall plus open panels, not a continuous flat panel.
+            rect(wall,.83f,.27f,cream);rect(wall,2.50f,.10f,wood);
+            for(float d=.13f;d<len;d+=.95f){float x=along?wall.x0+d:(wall.x0+wall.x1)*.5f,z=along?(wall.z0+wall.z1)*.5f:wall.z0+d;
+                box(x,1.63f,z,along?.073f:.12f,.91f,along?.12f:.073f,wood);
+                if(d+.48f<len)box(x+(along?.48f:0),1.78f,z+(along?0:.48f),along?.035f:.105f,.58f,along?.105f:.035f,honey);
+            }
+            for(float y:{1.16f,2.30f})rect(wall,y,.045f,honey);
+            for(float d=.15f;d<len;d+=.30f)for(int row=0;row<4;++row){float off=(row-1.5f)*.25f;float x=along?wall.x0+d:(wall.x0+wall.x1)*.5f+off,z=along?(wall.z0+wall.z1)*.5f+off:wall.z0+d;box(x,2.65f+.10f*(3-row),z,along?.148f:.13f,.065f,along?.13f:.148f,clay*(.89f+.06f*((int(d*10)+row)%4)));}
+        }else{rect(wall,.34f,.34f,green);rect(wall,.72f,.04f,honey);}
     }
-    addBox(staticMesh_, {0.0f, 0.02f, 7.10f}, {7.15f, 0.10f, 0.10f},
-           {0.32f, 0.27f, 0.19f});
-    addBox(staticMesh_, {-7.10f, 0.02f, 0.0f}, {0.10f, 0.10f, 7.15f},
-           {0.32f, 0.27f, 0.19f});
-    addBox(staticMesh_, {7.10f, 0.02f, 0.0f}, {0.10f, 0.10f, 7.15f},
-           {0.32f, 0.27f, 0.19f});
-
-    // Parking lot at the back-right of the yard: bays, vehicles and a booth.
-    addParkingLot(staticMesh_);
-
-    // Street in front of the courtyard.
-    addBox(staticMesh_, {0.0f, -0.04f, 8.6f}, {26.0f, 0.05f, 1.7f},
-           {0.13f, 0.13f, 0.15f});
-    for (float x = -10.0f; x <= 10.0f; x += 2.0f) {
-        addBox(staticMesh_, {x, 0.02f, 8.6f}, {0.55f, 0.012f, 0.06f},
-               {0.78f, 0.72f, 0.52f});
-    }
-
-    // Warung structure at the back-left of the courtyard.
-    addBox(staticMesh_, {-4.5f, 0.09f, -5.4f}, {2.8f, 0.09f, 1.55f},
-           {0.38f, 0.28f, 0.18f});
-    addBox(staticMesh_, {-4.5f, 1.30f, -6.80f}, {2.70f, 1.30f, 0.10f},
-           {0.46f, 0.36f, 0.24f});
-    addBox(staticMesh_, {-7.15f, 1.30f, -5.35f}, {0.10f, 1.30f, 1.45f},
-           {0.42f, 0.33f, 0.22f});
-    addBox(staticMesh_, {-1.85f, 1.30f, -5.35f}, {0.10f, 1.30f, 1.45f},
-           {0.42f, 0.33f, 0.22f});
-    addBox(staticMesh_, {-4.5f, 2.66f, -5.4f}, {3.00f, 0.12f, 1.75f},
-           {0.27f, 0.16f, 0.11f});
-    addBox(staticMesh_, {-4.5f, 2.55f, -3.72f}, {3.00f, 0.05f, 0.10f},
-           {0.62f, 0.30f, 0.18f});
-
-    addBox(staticMesh_, {-4.5f, 0.55f, -4.10f}, {2.20f, 0.55f, 0.28f},
-           {0.44f, 0.29f, 0.16f});
-    addBox(staticMesh_, {-4.5f, 1.14f, -4.10f}, {2.32f, 0.06f, 0.36f},
-           {0.66f, 0.48f, 0.28f});
-    addBox(staticMesh_, {-4.5f, 0.62f, -3.80f}, {2.10f, 0.30f, 0.03f},
-           {0.52f, 0.24f, 0.16f});
-
-    addBox(staticMesh_, {-4.5f, 1.92f, -6.66f}, {1.10f, 0.52f, 0.05f},
-           {0.24f, 0.16f, 0.10f});
-    addBox(staticMesh_, {-4.5f, 1.92f, -6.60f}, {0.98f, 0.40f, 0.02f},
-           {0.12f, 0.10f, 0.08f});
-    addBox(staticMesh_, {-4.5f, 2.10f, -6.57f}, {0.80f, 0.025f, 0.01f},
-           {0.86f, 0.66f, 0.32f}, 1.0f, 1.0f);
-    addBox(staticMesh_, {-4.5f, 1.94f, -6.57f}, {0.62f, 0.02f, 0.01f},
-           {0.70f, 0.52f, 0.26f});
-    addBox(staticMesh_, {-4.5f, 1.78f, -6.57f}, {0.50f, 0.02f, 0.01f},
-           {0.70f, 0.52f, 0.26f});
-
-    // Jars on the counter.
-    for (int i = 0; i < 4; ++i) {
-        addCylinderY(staticMesh_, {-6.2f + static_cast<float>(i) * 0.55f, 1.20f,
-                                   -4.18f},
-                     0.18f, 0.09f, 7, {0.72f, 0.62f, 0.42f});
-    }
-
-    // Hanging lamp and its cable.
-    addSegment(staticMesh_, {-4.5f, 2.54f, -4.9f}, {-4.5f, 2.08f, -4.9f}, 0.014f,
-               {0.10f, 0.09f, 0.08f});
-    addBox(staticMesh_, {-4.5f, 2.02f, -4.9f}, {0.12f, 0.06f, 0.12f},
-           kWarmGlow, 1.0f, 1.0f);
-
-    // String lights from the warung roof to a pole by the yard.
-    addCylinderY(staticMesh_, {6.6f, 0.0f, -3.0f}, 2.85f, 0.07f, 7,
-                 {0.28f, 0.20f, 0.12f});
-    addStringLights(staticMesh_, {-1.9f, 2.55f, -4.2f}, {6.6f, 2.85f, -3.0f}, 10);
-
-    // Street lamp near the entrance.
-    addCylinderY(staticMesh_, {7.4f, 0.0f, 6.4f}, 3.30f, 0.08f, 7, kMetal);
-    addBox(staticMesh_, {7.05f, 3.26f, 6.4f}, {0.38f, 0.05f, 0.05f}, kMetal);
-    addBox(staticMesh_, {6.68f, 3.16f, 6.4f}, {0.16f, 0.08f, 0.12f},
-           kWarmGlow, 1.0f, 1.0f);
-    addBox(staticMesh_, {6.68f, 3.26f, 6.4f}, {0.20f, 0.03f, 0.16f},
-           {0.20f, 0.21f, 0.22f});
-
-    // Low bamboo fences on the side edges.
-    addFence(staticMesh_, -7.55f, -7.0f, 6.6f);
-    addFence(staticMesh_, 7.55f, -7.0f, 6.2f);
-    addFence(staticMesh_, 7.55f, -7.0f, -7.0f);
-
-    // Trees and the distant ridge.
-    addTree(staticMesh_, -8.6f, 4.4f, 1.05f);
-    addTree(staticMesh_, 8.8f, -6.2f, 1.15f);
-    addTree(staticMesh_, -8.2f, -1.4f, 0.85f);
-    addTree(staticMesh_, 9.4f, 4.6f, 0.8f);
-    addTree(staticMesh_, -3.0f, 10.6f, 0.9f);
-    addConeY(staticMesh_, {-18.0f, -0.4f, -28.0f}, 13.0f, 10.0f, 9,
-             {0.12f, 0.17f, 0.19f});
-    addConeY(staticMesh_, {4.0f, -0.4f, -32.0f}, 17.0f, 8.0f, 9,
-             {0.10f, 0.15f, 0.18f});
-    addConeY(staticMesh_, {26.0f, -0.4f, -24.0f}, 12.0f, 9.0f, 9,
-             {0.12f, 0.16f, 0.18f});
-    addConeY(staticMesh_, {-30.0f, -0.4f, -6.0f}, 10.0f, 7.0f, 8,
-             {0.12f, 0.17f, 0.18f});
+    const float north=l.moreDining?3.f:8.f;
+    sign(9.5f,2.02f,north+.18f,"WARVA",5,.11f,green);
+    // Rear kitchen service island. All floor-standing pieces fit the counter collider.
+    auto c=map::counter;rect(c,.49f,.49f,green);rect(c,1.015f,.045f,honey);
+    for(float x=2.72f;x<6.3f;x+=.42f){box(x,.48f,10.11f,.19f,.39f,.012f,honey*.8f);box(x,.49f,10.125f,.13f,.30f,.007f,wood);}
+    // L-shaped visual counter: open display shelf on the left; two burner stove on right.
+    box(3.25f,1.12f,9.5f,.63f,.055f,.42f,metal);
+    for(float x:{2.68f,3.82f})for(float z:{9.14f,9.86f})box(x,1.43f,z,.035f,.30f,.035f,wood);
+    box(3.25f,1.75f,9.5f,.66f,.045f,.44f,honey);box(3.25f,1.42f,9.13f,.61f,.025f,.025f,metal);
+    for(int i=0;i<4;++i){box(2.81f+i*.28f,1.22f,9.5f,.11f,.045f,.23f,{.79f,.51f,.19f});box(2.81f+i*.28f,1.28f,9.5f,.07f,.025f,.17f,{.91f,.67f,.31f});}
+    box(5.45f,1.14f,9.43f,.68f,.07f,.37f,dark);
+    for(float x:{5.10f,5.78f}){box(x,1.25f,9.43f,.25f,.045f,.25f,metal*.65f);box(x,1.30f,9.43f,.16f,.025f,.16f,dark);}
+    box(5.10f,1.44f,9.43f,.21f,.12f,.21f,metal);box(5.10f,1.58f,9.43f,.23f,.025f,.23f,metal*1.14f);box(5.10f,1.64f,9.43f,.045f,.035f,.045f,dark);
+    box(4.35f,1.15f,9.5f,.27f,.075f,.22f,cream);box(4.35f,1.29f,9.5f,.25f,.11f,.21f,{.83f,.83f,.72f});box(4.35f,1.42f,9.5f,.23f,.035f,.19f,green);
+    // Back shelf supported entirely by the counter. Cups, condiment bottles and menu board.
+    for(float x:{2.65f,6.20f})box(x,1.55f,8.60f,.055f,.57f,.07f,wood);
+    for(float y:{1.30f,1.85f})box(4.43f,y,8.63f,1.78f,.05f,.17f,honey);
+    for(int i=0;i<7;++i){float x=2.86f+i*.45f;box(x,1.48f,8.63f,.10f,.13f,.10f,i%2?cream:green);box(x,1.62f,8.63f,.105f,.022f,.105f,cream);box(x,1.98f,8.63f,.08f,.08f,.08f,cream);}
+    sign(4.4f,2.31f,8.60f,"MENU",4,.068f,green);
+    // Distinct cutaway roof over the service island only; its front edge stops behind the counter.
+    for(float x=2.4f;x<6.5f;x+=.26f)for(int r=0;r<7;++r)box(x,2.91f+.075f*(6-r),7.75f+r*.20f,.129f,.055f,.105f,clay*(.92f+.06f*((int(x*10)+r)%3)));
+    box(4.42f,2.81f,8.98f,2.12f,.09f,.07f,wood);
+    // Striped valance gives the food stall a distinct silhouette. It hangs above the rear display only.
+    for(int i=0;i<15;++i)box(2.50f+i*.27f,2.67f,9.04f,.134f,.09f,.024f,i%2?cream:clay);
+    // Front posts give the room a recognizable pavilion silhouette; no roof over tables.
+    for(float x:{2.6f,11.95f}){box(x,.17f,16.02f,.22f,.17f,.20f,green);box(x,1.43f,16.02f,.095f,1.15f,.095f,wood);box(x,2.65f,16.02f,.14f,.09f,.14f,honey);box(x,2.53f,16.02f,.14f,.055f,.14f,cream);}
+    // Potted plants mark the side of the building, outside the main walking path.
+    planter(1.15f,12.f);planter(13.75f,9.3f);
+    // Parking forecourt: true bays, separate approach lane, low curbs outside wheel path.
+    for(int i=0;i<l.slotCount();++i){auto p=map::slots[i];auto b=tileToWorld({p.x,p.z});addParkingBay(staticMesh_,b.x,b.z);box(p.x,.036f,p.z-1.16f,.58f,.025f,.065f,{.83f,.68f,.32f});}
+    auto b=tileToWorld({16,15.9f});addParkingBooth(staticMesh_,b.x,b.z);
+    sign(16,1.66f,16.62f,"PARKIR",6,.041f,green);
+    // Painted waiting lane, not an actual physical queue yet.
+    for(int i=0;i<3;++i){float x=17.5f+i*1.4f;for(float z:{18.0f,19.10f})box(x,.043f,z,.55f,.002f,.025f,{.70f,.66f,.48f},-1.f);}
+    for(auto p:{map::Point{.45f,6},map::Point{.45f,17.2f},map::Point{23.6f,2},map::Point{.45f,2}}){auto a=tileToWorld({p.x,p.z});addTree(staticMesh_,a.x,a.z,.60f);}
+    // Background verge is outside the navigable plots.
+    for(float z=1.5f;z<19;z+=1.8f)shrub(.40f,z,.7f);
 }
 
 void Scene3D::buildDynamic(const World& world) {
     dynamicMesh_.clear();
 
     for (const Table& table : world.tables()) {
-        addTable(dynamicMesh_, table);
+        const Character* guest=nullptr;
+        for(const auto& c:world.characters())if(c.id==table.guestId){guest=&c;break;}
+        addTable(dynamicMesh_,table,guest);
     }
 
     for (const Prop& prop : world.props()) {
@@ -1057,8 +1144,28 @@ void Scene3D::buildDynamic(const World& world) {
         }
     }
 
+    // Build bikes from the existing V1.2 asset and rotate their complete geometry.
+    for(const auto& v:world.vehicles()){
+        const auto base=tileToWorld(v.position,.055f);
+        const std::size_t first=dynamicMesh_.vertices.size();addMotorcycle(dynamicMesh_,{0,0,0});
+        for(std::size_t i=first;i<dynamicMesh_.vertices.size();++i){auto& vert=dynamicMesh_.vertices[i];vert.position=base+rotateY(vert.position,v.heading+3.14159265f);vert.normal=rotateY(vert.normal,v.heading+3.14159265f);}
+    }
     for (const Character& character : world.characters()) {
-        if (!character.player) addCharacter(dynamicMesh_, world, character);
+        if(character.player)continue;
+        if(character.state==CustomerState::RidingIn||character.state==CustomerState::RidingOut){
+            // Seated rider mesh is reused; elevate it to the motorcycle seat.
+            const npc::Face* model=npc::anak_motor;std::size_t count=sizeof(npc::anak_motor)/sizeof(npc::Face);
+            switch(character.npcStyle){
+#define WARVA_RIDER(style,asset) case NpcStyle::style: model=npc::asset;count=sizeof(npc::asset)/sizeof(npc::Face);break;
+                WARVA_RIDER(AnakSkena,anak_skena) WARVA_RIDER(AnakMuda,anak_muda)
+                WARVA_RIDER(Mahasiswa,mahasiswa) WARVA_RIDER(BapakTetangga,bapak_tetangga)
+                WARVA_RIDER(IbuDaster,ibu_daster) WARVA_RIDER(IbuHijab,ibu_hijab)
+                WARVA_RIDER(Ojol,ojol) WARVA_RIDER(PekerjaKantoran,pekerja_kantoran)
+#undef WARVA_RIDER
+                default:break;
+            }
+            addVoxelNpc(dynamicMesh_,model,count,tileToWorld(character.position,.36f),character.heading,0,false,true,false,false);
+        }else addCharacter(dynamicMesh_,world,character);
     }
 
     addParkingAttendant(dynamicMesh_, world);
@@ -1107,6 +1214,10 @@ void Scene3D::render(const World& world, float aspect) {
     const glm::mat4 viewProjection =
         camera.projection(aspect) * camera.view();
 
+    if(environmentRevision_!=world.layoutRevision()){
+        buildEnvironment(world);upload(staticVao_,staticVbo_,staticMesh_,GL_STATIC_DRAW);
+        environmentRevision_=world.layoutRevision();
+    }
     buildDynamic(world);
     buildDecals(world);
     upload(litVao_, litVbo_, dynamicMesh_, GL_DYNAMIC_DRAW);

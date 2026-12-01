@@ -2,6 +2,8 @@
 
 #include "Camera.h"
 #include "Iso.h"
+#include "ModularMap.h"
+#include "ParkingQueue.h"
 
 #include <glm/glm.hpp>
 
@@ -13,7 +15,7 @@ namespace warva {
 
 class Input;
 
-constexpr int kGridSize = 14;
+constexpr int kGridSize = map::size;
 constexpr float kGridCenter = static_cast<float>(kGridSize) * 0.5f;
 
 // Tile coordinates run from 0..kGridSize on both axes. World space centres the
@@ -41,7 +43,13 @@ enum class CustomerState {
 
 enum class NpcStyle { Legacy, AnakSkena, Pocong, Kuntilanak, AnakMotor, IbuDaster, IbuHijab, AnakMuda, Mahasiswa, BapakTetangga, Ojol, PekerjaKantoran };
 
+enum class Dish { NasiGoreng, MieGoreng, Sate, Kopi };
+inline const char* dishName(Dish d){switch(d){case Dish::NasiGoreng:return "NASI GORENG";case Dish::MieGoreng:return "MIE GORENG";case Dish::Sate:return "SATE AYAM";default:return "KOPI";}}
+inline int dishPrice(Dish d){switch(d){case Dish::NasiGoreng:return 20;case Dish::MieGoreng:return 16;case Dish::Sate:return 25;default:return 10;}}
+inline float dishCook(Dish d){switch(d){case Dish::NasiGoreng:return 4.f;case Dish::MieGoreng:return 3.f;case Dish::Sate:return 6.f;default:return 2.f;}}
+
 struct Character {
+    Dish dish=Dish::NasiGoreng;
     int id = 0;
     NpcStyle npcStyle = NpcStyle::Legacy;
     int variant = 0; // 0 = player/staff, 3 = customer
@@ -70,6 +78,10 @@ struct Character {
     int vehicleId = -1;
     glm::vec2 vehicleSpot{0.0f};
     float mountWait = 0.0f;
+    std::vector<map::Point> route;
+    glm::vec2 routeTarget{-100.f};
+    int slot = -1;
+    int driveStage = 0;
 };
 
 enum class VehicleState {
@@ -80,6 +92,7 @@ enum class VehicleState {
 
 struct Vehicle {
     int id = 0;
+    int slot = -1;
     glm::vec2 position{0.0f}; // tile coordinates
     glm::vec2 target{0.0f};
     VehicleState state = VehicleState::DrivingIn;
@@ -132,6 +145,23 @@ public:
     // Starts a fresh 90 second shift. Called by the constructor and whenever
     // the player starts the game from the main menu.
     void restart();
+    void newGame();
+    bool expand(bool parking);
+    int day() const { return day_; }
+    int wallet() const { return wallet_; }
+    int parkingUsed() const { return static_cast<int>(vehicles_.size()); }
+    int parkingCapacity() const { return layout_.slotCount(); }
+    int parkingLost() const { return parkingLost_; }
+    bool parkingFull() const { return parkingUsed() >= parkingCapacity(); }
+    int parkingWaiting() const { return static_cast<int>(parkingQueue_.size()); }
+    int parkingPaid() const { return parkingPaid_; }
+    int parkingWaitLeft() const { return static_cast<int>(std::ceil(parkingQueue_.oldestWaitLeft())); }
+    bool parkingQueueEnabled() const { return allowParkingQueue_; }
+    void toggleParkingPolicy();
+    const map::Layout& layout() const { return layout_; }
+    int layoutRevision() const { return layoutRevision_; }
+    bool parkingFocus() const { return parkingFocus_; }
+    void toggleCamera();
 
     // Reads mouse/keyboard state and applies commands. Called once per frame,
     // before the fixed-step update, so a click is never lost.
@@ -203,6 +233,15 @@ private:
     void setToast(const std::string& message, float seconds = 2.2f);
     float nextSpawnDelay();
 
+    void drive(Character& customer, float dt);
+    int freeParkingSlot() const;
+    void processParkingQueue();
+    ParkingQueue<Character> parkingQueue_;
+    bool allowParkingQueue_ = true;
+    int parkingPaid_ = 0, parkingClerk_ = -1;
+    map::Layout layout_;
+    int layoutRevision_ = 0, day_ = 0, wallet_ = 0, parkingLost_ = 0, activeDriver_ = -1;
+    bool parkingFocus_ = false;
     Camera camera_;
     int gridWidth_ = kGridSize;
     int gridHeight_ = kGridSize;
@@ -222,7 +261,7 @@ private:
 
     // Shift state.
     ShiftResult result_ = ShiftResult::Playing;
-    float shiftLength_ = 90.0f;
+    float shiftLength_ = 120.0f;
     float timeLeft_ = 90.0f;
     int coinTarget_ = 100;
     int coins_ = 0;
@@ -233,9 +272,9 @@ private:
     int hoveredCustomer_ = -1;
     int servingCustomer_ = -1;
     glm::vec2 servePoint_{0.0f};
-    glm::vec2 staffHome_{3.2f, 3.4f};
-    glm::vec2 entrance_{13.2f, 12.8f};
-    glm::vec2 parkingAttendant_{11.0f, 5.4f};
+    glm::vec2 staffHome_{map::home.x,map::home.z};
+    glm::vec2 entrance_{map::entrance.x,map::entrance.z};
+    glm::vec2 parkingAttendant_{map::attendant.x,map::attendant.z};
     float parkingDialogTimer_ = 0.0f;
     std::string toast_;
     float toastTimer_ = 0.0f;
