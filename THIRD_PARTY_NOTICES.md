@@ -10,7 +10,9 @@ dependency or version changes.
 | GLM | 1.0.1 | MIT (also offered under the Happy Bunny license) | Vector and matrix math. |
 | GLAD | Generated for OpenGL 3.3 Core | MIT | OpenGL function loader. |
 | stb_image | Current vendored snapshot | Public domain / MIT | PNG loading. |
-| stb_truetype | Current vendored snapshot | Public domain / MIT | Font atlas generation (planned). |
+| stb_truetype | Current vendored snapshot | Public domain / MIT | TrueType UI font atlas generation. |
+| Gohu 14 | Bundled Nerd Fonts TTF | See `assets/fonts/LICENSE-Gohu.txt` | Pixel UI typography, embedded in executable. |
+| DejaVu Sans | Bundled unmodified TTF | See `assets/fonts/LICENSE-DejaVu.txt` | Earlier typography study; not embedded. |
 | Khronos `khrplatform.h` | Bundled with GLAD | Khronos MIT-style notice | Platform types for GLAD. |
 
 GLFW and GLM are downloaded from their official release archives during the

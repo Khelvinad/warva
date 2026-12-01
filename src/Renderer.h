@@ -3,6 +3,7 @@
 #include "Shader.h"
 #include "Texture.h"
 #include "World.h"
+#include <stb/stb_truetype.h>
 
 #include <glm/glm.hpp>
 
@@ -22,7 +23,9 @@ public:
     bool init(std::string& error);
     void shutdown();
 
-    void render(const World& world, int framebufferWidth, int framebufferHeight);
+    void render(const World& world, int framebufferWidth, int framebufferHeight,
+                int menuPage = 0, float uiTime = 0.0f, int menuHover = -1,
+                bool fullscreen = false, bool animated = true);
 
 private:
     struct Vertex {
@@ -36,28 +39,82 @@ private:
         glm::vec2 bottomRight;
     };
 
-    bool createPlaceholderAtlas(std::string& error);
+    bool createAtlas(std::string& error);
+    bool createUiAssets(std::string& error);
+    bool createSceneTarget(std::string& error);
 
-    void beginFrame(int framebufferWidth, int framebufferHeight);
+    void beginFrame();
+    void presentFrame(int framebufferWidth, int framebufferHeight);
+    void drawBackground(const World& world);
     void drawFloor(const World& world);
     void drawHover(const World& world);
     void drawShadows(const World& world);
     void drawEntities(const World& world);
+    void drawWorldLabels(const World& world);
+    void drawHud(const World& world);
+    void drawTitlePage(int page, float time, int hovered, bool fullscreen,
+                       bool animated);
+
+    void drawTable(const World& world, const glm::vec2& foot, int variant);
+    void drawCounter(const World& world, const glm::vec2& foot);
+    void drawPlant(const World& world, const glm::vec2& foot, int variant);
+    void drawBarrel(const glm::vec2& foot);
+    void drawCrate(const glm::vec2& foot, int variant);
+    void drawStool(float x, float y, int variant);
+
     void pushQuad(float centerX, float bottomY, float width, float height,
-                  const glm::vec4& color, const glm::vec2& uv0, const glm::vec2& uv1);
-    void pushDiamond(float centerX, float centerY, float halfWidth, float halfHeight,
-                     const glm::vec4& color);
-    void flush();
+                  const glm::vec4& color, const glm::vec2& uv0,
+                  const glm::vec2& uv1);
+    void pushQuadTL(float x, float y, float width, float height,
+                    const glm::vec4& color, const glm::vec2& uv0,
+                    const glm::vec2& uv1);
+    void pushRect(float x0, float y0, float x1, float y1,
+                  const glm::vec4& color);
+    void pushGradientRect(float x0, float y0, float x1, float y1,
+                          const glm::vec4& topLeft, const glm::vec4& topRight,
+                          const glm::vec4& bottomRight,
+                          const glm::vec4& bottomLeft);
+    void pushDiamond(float centerX, float centerY, float halfWidth,
+                     float halfHeight, const glm::vec4& color);
+    void pushPoly4(const glm::vec2& a, const glm::vec2& b, const glm::vec2& c,
+                   const glm::vec2& d, const glm::vec4& color);
+    void pushLine(float x0, float y0, float x1, float y1, float thickness,
+                  const glm::vec4& color);
+    void pushCircle(float centerX, float centerY, float radius,
+                    const glm::vec4& color, int segments = 10);
+    void pushPanel(float x0, float y0, float x1, float y1,
+                   const glm::vec4& fill, const glm::vec4& border);
+    void pushText(float x, float y, float scale, const glm::vec4& color,
+                  const std::string& text, bool shadow = true);
+    void pushKeycap(float x, float y, const std::string& label);
+    float textWidth(const std::string& text, float scale) const;
+
+    void flush(GLuint texture, bool pixelate = false);
 
     Shader shader_;
     Texture atlas_;
+    Texture titleFrame_;
+    unsigned char* titleFrames_ = nullptr;
+    int* titleDelays_ = nullptr;
+    int titleFrameCount_ = 0;
+    int titleFrameIndex_ = -1;
+    int titleDurationMs_ = 0;
+    int titleWidth_ = 0;
+    int titleHeight_ = 0;
+    Texture fontAtlas_;
+    stbtt_bakedchar fontGlyphs_[95]{};
+    std::vector<Vertex> textVertices_;
     GLuint vao_ = 0;
     GLuint vbo_ = 0;
+    GLuint sceneFbo_ = 0;
+    GLuint sceneTexture_ = 0;
     GLint projectionLocation_ = -1;
     GLint textureLocation_ = -1;
+    GLint pixelSizeLocation_ = -1;
+    GLint pixelateLocation_ = -1;
     glm::mat4 projection_{1.0f};
     glm::vec2 whiteUV_{0.0f};
-    CharacterUV characterUV_[3];
+    CharacterUV characterUV_[4][2];
     std::vector<Vertex> vertices_;
 };
 

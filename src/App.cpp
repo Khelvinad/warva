@@ -44,6 +44,7 @@ int App::run() {
         return 1;
     }
 
+    glfwSetWindowSizeLimits(window_, 640, 360, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwMakeContextCurrent(window_);
     glfwSwapInterval(1);
 
@@ -70,9 +71,25 @@ int App::run() {
     double accumulator = 0.0;
     double titleTimer = 0.0;
     int frames = 0;
+    float backgroundTime = 0.0f;
 
     while (glfwWindowShouldClose(window_) == 0) {
         glfwPollEvents();
+
+        const bool escape = glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;
+        const bool enter = glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS ||
+                           glfwGetKey(window_, GLFW_KEY_KP_ENTER) == GLFW_PRESS;
+        const bool creditsKey = glfwGetKey(window_, GLFW_KEY_C) == GLFW_PRESS;
+        const bool helpKey = glfwGetKey(window_, GLFW_KEY_S) == GLFW_PRESS;
+        if (escape && !escapeDown_) {
+            if (menuPage_ == 2 || menuPage_ == 3) menuPage_ = 1;
+            else glfwSetWindowShouldClose(window_, GLFW_TRUE);
+        }
+        escapeDown_ = escape;
+        const bool f11Now = glfwGetKey(window_, GLFW_KEY_F11) == GLFW_PRESS;
+        if (f11Now && !f11Down_) toggleFullscreen();
+        f11Down_ = f11Now;
+
         input_.beginFrame();
 
         const bool focused = glfwGetWindowAttrib(window_, GLFW_FOCUSED) == GLFW_TRUE;
@@ -81,10 +98,34 @@ int App::run() {
         lastTime = now;
         if (frameTime > kMaxFrameTime) frameTime = kMaxFrameTime;
 
+        if (focused && animatedBackground_) backgroundTime += static_cast<float>(frameTime);
         if (focused) {
-            world_.handleInput(input_);
-            accumulator += frameTime;
-            while (accumulator >= kFixedStep) {
+            if (menuPage_ == 0) {
+                world_.handleInput(input_);
+            } else {
+                const ScreenPoint mouse = input_.mouseVirtual();
+                const auto inside = [&](float x,float y,float w,float h) {
+                    return mouse.x>=x && mouse.x<=x+w && mouse.y>=y && mouse.y<=y+h;
+                };
+                if (input_.consumeClick()) {
+                    if (menuPage_==1) {
+                        if (inside(490,321,300,58)) menuPage_=0;
+                        else if (inside(490,397,300,58)) menuPage_=3;
+                        else if (inside(490,473,300,58)) menuPage_=2;
+                        else if (inside(490,549,300,58))
+                            glfwSetWindowShouldClose(window_,GLFW_TRUE);
+                    } else if (inside(530,633,220,48)) menuPage_=1;
+                    else if (menuPage_==3 && inside(408,393,464,58)) toggleFullscreen();
+                    else if (menuPage_==3 && inside(408,474,464,58))
+                        animatedBackground_=!animatedBackground_;
+                }
+                if (menuPage_ == 1 && enter) menuPage_ = 0;
+                if (menuPage_ == 1 && creditsKey) menuPage_ = 2;
+                if (menuPage_ == 1 && helpKey) menuPage_ = 3;
+            }
+            if (menuPage_ == 0) accumulator += frameTime;
+            else accumulator = 0.0;
+            while (menuPage_ == 0 && accumulator >= kFixedStep) {
                 world_.update(static_cast<float>(kFixedStep));
                 accumulator -= kFixedStep;
             }
@@ -98,7 +139,22 @@ int App::run() {
         int framebufferHeight = 0;
         glfwGetFramebufferSize(window_, &framebufferWidth, &framebufferHeight);
         if (framebufferWidth > 0 && framebufferHeight > 0) {
-            renderer_.render(world_, framebufferWidth, framebufferHeight);
+            int menuHover = -1;
+            const ScreenPoint mouse=input_.mouseVirtual();
+            const auto inside=[&](float x,float y,float w,float h) {
+                return mouse.x>=x && mouse.x<=x+w && mouse.y>=y && mouse.y<=y+h;
+            };
+            if (menuPage_==1) {
+                if (inside(490,321,300,58)) menuHover=0;
+                for (int i=0;i<3;++i)
+                    if (inside(490,397+i*76.0f,300,58)) menuHover=i+1;
+            } else if (menuPage_==3) {
+                if (inside(408,393,464,58)) menuHover=4;
+                if (inside(408,474,464,58)) menuHover=5;
+            }
+            if (menuPage_!=1 && inside(530,633,220,48)) menuHover=6;
+            renderer_.render(world_,framebufferWidth,framebufferHeight,menuPage_,
+                             backgroundTime,menuHover,fullscreen_,animatedBackground_);
         }
         glfwSwapBuffers(window_);
 
@@ -125,8 +181,26 @@ void App::shutdown() {
 
 void App::updateTitle(double fps) {
     char title[128];
-    std::snprintf(title, sizeof(title), "WARVA | %.0f FPS | klik tile untuk bergerak", fps);
+    std::snprintf(title, sizeof(title), "WARVA | Warung Java | %.0f FPS", fps);
     glfwSetWindowTitle(window_, title);
+}
+
+void App::toggleFullscreen() {
+    if (window_ == nullptr) return;
+
+    if (!fullscreen_) {
+        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        if (monitor == nullptr) return;
+        const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+        if (mode == nullptr) return;
+        glfwSetWindowMonitor(window_, monitor, 0, 0, mode->width, mode->height,
+                             mode->refreshRate);
+        fullscreen_ = true;
+    } else {
+        glfwSetWindowMonitor(window_, nullptr, 100, 100, 1280, 720, 0);
+        fullscreen_ = false;
+    }
+    glfwSwapInterval(1);
 }
 
 } // namespace warva

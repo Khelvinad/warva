@@ -31,4 +31,4 @@ Paket ini merupakan panduan kerja tim. Angka keseimbangan di bawah adalah **nila
 
 ## Mulai pengembangan
 
-Kode sumber ada di `src/` dan panduan build ada di `BUILDING.md`. Status saat ini adalah Sprint 1 walking skeleton: jendela OpenGL 3.3, loop tetap 1/60 detik, grid isometrik, klik untuk bergerak, z-sorting, dan uji matematika isometrik. Aset karakter masih placeholder prosedural; pipeline aset tertanam menyusul pada WV-006.
+Kode sumber ada di `src/` dan panduan build ada di `BUILDING.md`. Aplikasi membuka menu WARVA (Warung Java) dengan video pixel art dari proyek, serta menu Mulai, Setting, Kredit, dan Keluar. UI memakai Gohu Pixel pada pass terpisah setelah pixelation; animasi hasil konversi MP4 dan font ditanam ke executable oleh CMake sehingga runtime tetap offline tanpa folder aset. Format dan sumber aset tercatat di `assets/README.md`. Gameplay masih merupakan prototipe jelajah isometrik 14x14: WASD/panah, Shift untuk lari, klik untuk berjalan, collision, z-sorting, dan HUD. F11 mengaktifkan layar penuh. Nama/NIM kredit serta sistem pelanggan, pesanan, dan parkir masih perlu dilengkapi.

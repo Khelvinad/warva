@@ -1,12 +1,18 @@
+#define STB_TRUETYPE_IMPLEMENTATION
 #include "Renderer.h"
+#include "EmbeddedAssets.h"
+#include <stb/stb_image.h>
 
 #include "Iso.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace {
@@ -35,13 +41,176 @@ in vec2 vUV;
 in vec4 vColor;
 
 uniform sampler2D uTexture;
+uniform vec2 uPixelSize;
+uniform int uPixelate;
 
 out vec4 FragColor;
 
 void main() {
-    FragColor = texture(uTexture, vUV) * vColor;
+    vec2 uv = vUV;
+    if (uPixelate != 0) {
+        uv = (floor(uv * uPixelSize) + 0.5) / uPixelSize;
+    }
+    FragColor = texture(uTexture, uv) * vColor;
 }
 )GLSL";
+
+constexpr int kAtlasWidth = 256;
+constexpr int kAtlasHeight = 128;
+constexpr int kSceneWidth = 1280;
+constexpr int kSceneHeight = 720;
+constexpr int kPixelBlock = 2;
+constexpr float kPi = 3.14159265f;
+
+struct RGB {
+    unsigned char r = 255;
+    unsigned char g = 255;
+    unsigned char b = 255;
+};
+
+struct Canvas {
+    int width = 0;
+    int height = 0;
+    std::vector<unsigned char> pixels;
+
+    Canvas(int w, int h)
+        : width(w), height(h),
+          pixels(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4, 0) {}
+
+    void put(int x, int y, const RGB& color, int alpha = 255) {
+        if (x < 0 || y < 0 || x >= width || y >= height) return;
+        const std::size_t index =
+            (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+             static_cast<std::size_t>(x)) * 4;
+        pixels[index + 0] = color.r;
+        pixels[index + 1] = color.g;
+        pixels[index + 2] = color.b;
+        pixels[index + 3] = static_cast<unsigned char>(alpha);
+    }
+
+    void rect(int x0, int y0, int x1, int y1, const RGB& color, int alpha = 255) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                put(x, y, color, alpha);
+            }
+        }
+    }
+};
+
+struct Outfit {
+    RGB skin{};
+    RGB hair{};
+    RGB shirt{};
+    RGB shirtShade{};
+    RGB pants{};
+    RGB shoes{};
+    RGB accent{};
+    RGB hijab{};
+    RGB apron{};
+    bool useHijab = false;
+    bool peci = false;
+    bool useApron = false;
+    bool batik = false;
+    bool curly = false;
+    bool bag = false;
+};
+
+void drawCharacterSprite(Canvas& canvas, int ox, int oy, const Outfit& outfit,
+                         int frame) {
+    const RGB outline{30, 22, 18};
+    const RGB eye{35, 28, 24};
+    const RGB mouth{150, 90, 70};
+
+    auto rect = [&](int x0, int y0, int x1, int y1, const RGB& color) {
+        canvas.rect(ox + x0, oy + y0, ox + x1, oy + y1, color);
+    };
+
+    const int liftLeft = frame == 0 ? 2 : 0;
+    const int liftRight = frame == 0 ? 0 : 2;
+
+    // Legs and sandals.
+    rect(10, 35, 15, 46 - liftLeft, outline);
+    rect(17, 35, 22, 46 - liftRight, outline);
+    rect(11, 36, 14, 45 - liftLeft, outfit.pants);
+    rect(18, 36, 21, 45 - liftRight, outfit.pants);
+    rect(9, 44 - liftLeft, 15, 47 - liftLeft, outfit.shoes);
+    rect(17, 44 - liftRight, 22, 47 - liftRight, outfit.shoes);
+
+    // Torso.
+    rect(9, 21, 23, 37, outline);
+    rect(10, 22, 22, 36, outfit.shirt);
+    rect(19, 23, 22, 35, outfit.shirtShade);
+
+    // Arms and hands.
+    rect(6, 23, 10, 35, outline);
+    rect(22, 23, 26, 35, outline);
+    rect(7, 24, 9, 32, outfit.shirt);
+    rect(23, 24, 25, 32, outfit.shirt);
+    rect(7, 32, 9, 35, outfit.skin);
+    rect(23, 32, 25, 35, outfit.skin);
+
+    // Neck.
+    rect(14, 19, 18, 23, outfit.skin);
+
+    if (outfit.useHijab) {
+        rect(8, 4, 24, 24, outline);
+        rect(9, 5, 23, 23, outfit.hijab);
+        rect(12, 9, 20, 20, outfit.skin);
+        rect(13, 13, 15, 15, eye);
+        rect(17, 13, 19, 15, eye);
+        rect(13, 12, 15, 13, RGB{78, 60, 48});
+        rect(17, 12, 19, 13, RGB{78, 60, 48});
+        rect(15, 17, 18, 18, mouth);
+        rect(7, 19, 12, 31, outline);
+        rect(20, 19, 25, 31, outline);
+        rect(8, 20, 12, 30, outfit.hijab);
+        rect(20, 20, 24, 30, outfit.hijab);
+        rect(11, 21, 13, 23, outfit.accent);
+    } else {
+        rect(9, 5, 23, 21, outline);
+        rect(10, 6, 22, 20, outfit.skin);
+        rect(9, 5, 23, 11, outfit.hair);
+        rect(9, 9, 10, 15, outfit.hair);
+        rect(22, 9, 23, 15, outfit.hair);
+        if (outfit.curly) {
+            rect(8, 4, 11, 8, outfit.hair);
+            rect(13, 3, 17, 6, outfit.hair);
+            rect(19, 4, 24, 8, outfit.hair);
+        }
+        rect(13, 13, 15, 15, eye);
+        rect(17, 13, 19, 15, eye);
+        rect(13, 12, 15, 13, outfit.hair);
+        rect(17, 12, 19, 13, outfit.hair);
+        rect(15, 17, 18, 18, mouth);
+        if (outfit.peci) {
+            rect(9, 3, 23, 10, outline);
+            rect(10, 4, 22, 9, RGB{38, 34, 34});
+            rect(10, 8, 22, 9, RGB{126, 96, 52});
+        }
+    }
+
+    if (outfit.useApron) {
+        rect(12, 24, 20, 35, outfit.apron);
+        rect(12, 22, 14, 25, outfit.apron);
+        rect(18, 22, 20, 25, outfit.apron);
+        rect(13, 28, 19, 29, RGB{190, 178, 150});
+        rect(10, 34, 22, 36, outfit.accent);
+    }
+
+    if (outfit.batik) {
+        rect(12, 26, 13, 27, outfit.accent);
+        rect(17, 24, 18, 25, outfit.accent);
+        rect(19, 29, 20, 30, outfit.accent);
+        rect(14, 32, 15, 33, outfit.accent);
+        rect(11, 30, 12, 31, outfit.accent);
+    }
+
+    if (outfit.bag) {
+        rect(22, 26, 27, 34, outline);
+        rect(23, 27, 26, 33, outfit.accent);
+        rect(23, 28, 26, 29, RGB{240, 220, 190});
+    }
+}
 
 } // namespace
 
@@ -57,8 +226,11 @@ bool Renderer::init(std::string& error) {
     projection_ = glm::ortho(0.0f, kVirtualWidth, kVirtualHeight, 0.0f, -1.0f, 1.0f);
     projectionLocation_ = shader_.uniformLocation("uProjection");
     textureLocation_ = shader_.uniformLocation("uTexture");
-    if (projectionLocation_ < 0 || textureLocation_ < 0) {
-        error = "shader is missing uProjection or uTexture";
+    pixelSizeLocation_ = shader_.uniformLocation("uPixelSize");
+    pixelateLocation_ = shader_.uniformLocation("uPixelate");
+    if (projectionLocation_ < 0 || textureLocation_ < 0 ||
+        pixelSizeLocation_ < 0 || pixelateLocation_ < 0) {
+        error = "shader is missing a required uniform";
         return false;
     }
 
@@ -80,9 +252,11 @@ bool Renderer::init(std::string& error) {
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-    if (!createPlaceholderAtlas(error)) return false;
+    if (!createAtlas(error)) return false;
+    if (!createSceneTarget(error)) return false;
+    if (!createUiAssets(error)) return false;
 
-    vertices_.reserve(8192);
+    vertices_.reserve(16384);
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -90,6 +264,14 @@ bool Renderer::init(std::string& error) {
 }
 
 void Renderer::shutdown() {
+    if (sceneFbo_ != 0) {
+        glDeleteFramebuffers(1, &sceneFbo_);
+        sceneFbo_ = 0;
+    }
+    if (sceneTexture_ != 0) {
+        glDeleteTextures(1, &sceneTexture_);
+        sceneTexture_ = 0;
+    }
     if (vbo_ != 0) {
         glDeleteBuffers(1, &vbo_);
         vbo_ = 0;
@@ -99,123 +281,414 @@ void Renderer::shutdown() {
         vao_ = 0;
     }
     atlas_.destroy();
+    titleFrame_.destroy();
+    stbi_image_free(titleFrames_);
+    stbi_image_free(titleDelays_);
+    titleFrames_ = nullptr;
+    titleDelays_ = nullptr;
+    titleFrameCount_ = 0;
+    titleFrameIndex_ = -1;
+    titleDurationMs_ = 0;
+    fontAtlas_.destroy();
     shader_.destroy();
 }
 
-bool Renderer::createPlaceholderAtlas(std::string& error) {
-    constexpr int kAtlasWidth = 128;
-    constexpr int kAtlasHeight = 64;
+bool Renderer::createAtlas(std::string& error) {
+    Canvas canvas(kAtlasWidth, kAtlasHeight);
 
-    std::vector<unsigned char> pixels(
-        static_cast<std::size_t>(kAtlasWidth) * kAtlasHeight * 4, 0);
+    // Solid white block used by colored quads. It sits in the gap between the
+    // sprite row and the font glyphs.
+    canvas.rect(0, 48, 8, 56, RGB{255, 255, 255});
+    whiteUV_ = {4.5f / kAtlasWidth, 52.5f / kAtlasHeight};
 
-    auto put = [&](int x, int y, int r, int g, int b, int a = 255) {
-        if (x < 0 || y < 0 || x >= kAtlasWidth || y >= kAtlasHeight) return;
-        const std::size_t index =
-            (static_cast<std::size_t>(y) * kAtlasWidth + x) * 4;
-        pixels[index + 0] = static_cast<unsigned char>(r);
-        pixels[index + 1] = static_cast<unsigned char>(g);
-        pixels[index + 2] = static_cast<unsigned char>(b);
-        pixels[index + 3] = static_cast<unsigned char>(a);
+    Outfit outfits[4];
+
+    outfits[0].skin = RGB{214, 160, 120};
+    outfits[0].hair = RGB{38, 28, 24};
+    // WARVA staff silhouette follows the project brief: cream shirt,
+    // deep-green apron, and a brick-red waist cloth.
+    outfits[0].shirt = RGB{221, 205, 166};
+    outfits[0].shirtShade = RGB{187, 167, 130};
+    outfits[0].pants = RGB{67, 73, 62};
+    outfits[0].shoes = RGB{58, 40, 28};
+    outfits[0].accent = RGB{181, 70, 48};
+    outfits[0].apron = RGB{50, 91, 65};
+    outfits[0].useApron = true;
+
+    outfits[1].skin = RGB{226, 178, 138};
+    outfits[1].hair = RGB{30, 24, 22};
+    outfits[1].shirt = RGB{178, 96, 112};
+    outfits[1].shirtShade = RGB{150, 74, 90};
+    outfits[1].pants = RGB{66, 48, 62};
+    outfits[1].shoes = RGB{90, 62, 50};
+    outfits[1].accent = RGB{236, 210, 170};
+    outfits[1].hijab = RGB{232, 218, 190};
+    outfits[1].useHijab = true;
+    outfits[1].bag = true;
+
+    outfits[2].skin = RGB{200, 148, 108};
+    outfits[2].hair = RGB{30, 24, 22};
+    outfits[2].shirt = RGB{112, 78, 46};
+    outfits[2].shirtShade = RGB{90, 60, 35};
+    outfits[2].pants = RGB{52, 42, 34};
+    outfits[2].shoes = RGB{45, 35, 28};
+    outfits[2].accent = RGB{226, 210, 170};
+    outfits[2].apron = RGB{228, 216, 190};
+    outfits[2].peci = true;
+    outfits[2].useApron = true;
+    outfits[2].batik = true;
+
+    outfits[3].skin = RGB{190, 135, 95};
+    outfits[3].hair = RGB{28, 22, 20};
+    outfits[3].shirt = RGB{58, 92, 72};
+    outfits[3].shirtShade = RGB{44, 72, 56};
+    outfits[3].pants = RGB{54, 66, 88};
+    outfits[3].shoes = RGB{40, 30, 24};
+    outfits[3].accent = RGB{200, 180, 120};
+    outfits[3].curly = true;
+
+    for (int variant = 0; variant < 4; ++variant) {
+        for (int frame = 0; frame < 2; ++frame) {
+            const int ox = variant * 64 + frame * 32;
+            drawCharacterSprite(canvas, ox, 0, outfits[variant], frame);
+            characterUV_[variant][frame].topLeft = {
+                static_cast<float>(ox) / kAtlasWidth,
+                0.0f,
+            };
+            characterUV_[variant][frame].bottomRight = {
+                static_cast<float>(ox + 32) / kAtlasWidth,
+                48.0f / kAtlasHeight,
+            };
+        }
+    }
+
+    return atlas_.createRGBA(canvas.width, canvas.height, canvas.pixels.data(),
+                             error);
+}
+
+bool Renderer::createUiAssets(std::string& error) {
+    stbi_set_flip_vertically_on_load(0);
+    int channels = 0;
+    titleFrames_ = stbi_load_gif_from_memory(
+        assets::titleLoop, static_cast<int>(assets::titleLoopSize),
+        &titleDelays_, &titleWidth_, &titleHeight_, &titleFrameCount_,
+        &channels, 4);
+    if (!titleFrames_ || !titleDelays_ || titleFrameCount_ <= 0) {
+        error = "Could not decode embedded start-screen animation";
+        return false;
+    }
+    for (int i = 0; i < titleFrameCount_; ++i)
+        titleDurationMs_ += std::max(1, titleDelays_[i]);
+    if (!titleFrame_.createRGBA(titleWidth_, titleHeight_, titleFrames_, error))
+        return false;
+    titleFrameIndex_ = 0;
+    std::vector<unsigned char> coverage(1024*1024);
+    if (stbtt_BakeFontBitmap(assets::uiFont,0,14,coverage.data(),1024,1024,
+                            32,95,fontGlyphs_)<=0) {
+        error="Embedded Gohu pixel font could not be baked"; return false;
+    }
+    std::vector<unsigned char> rgba(1024*1024*4,255);
+    for (std::size_t i=0;i<coverage.size();++i)
+        rgba[i*4+3]=coverage[i] >= 100 ? 255 : 0;
+    if (!fontAtlas_.createRGBA(1024,1024,rgba.data(),error)) return false;
+    fontAtlas_.bind();
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D,0);
+    return true;
+}
+
+bool Renderer::createSceneTarget(std::string& error) {
+    glGenTextures(1, &sceneTexture_);
+    if (sceneTexture_ == 0) {
+        error = "glGenTextures failed for the scene target";
+        return false;
+    }
+
+    glBindTexture(GL_TEXTURE_2D, sceneTexture_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kSceneWidth, kSceneHeight, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &sceneFbo_);
+    if (sceneFbo_ == 0) {
+        error = "glGenFramebuffers failed";
+        return false;
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           sceneTexture_, 0);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        error = "scene framebuffer is incomplete";
+        return false;
+    }
+    return true;
+}
+
+void Renderer::render(const World& world, int framebufferWidth,
+                      int framebufferHeight, int menuPage, float uiTime,
+                      int menuHover, bool fullscreen, bool animated) {
+    if (framebufferWidth <= 0 || framebufferHeight <= 0) return;
+    beginFrame();
+    vertices_.clear();
+    textVertices_.clear();
+    if (menuPage == 0) {
+        drawBackground(world);
+        drawFloor(world);
+        drawHover(world);
+        drawShadows(world);
+        drawEntities(world);
+        flush(atlas_.id());
+    } else {
+        const int moment = static_cast<int>(uiTime * 1000.0f) % titleDurationMs_;
+        int frame = 0;
+        int boundary = 0;
+        for (; frame < titleFrameCount_ - 1; ++frame) {
+            boundary += std::max(1, titleDelays_[frame]);
+            if (moment < boundary) break;
+        }
+        if (frame != titleFrameIndex_) {
+            const std::size_t frameBytes = static_cast<std::size_t>(titleWidth_) *
+                                           titleHeight_ * 4;
+            glBindTexture(GL_TEXTURE_2D, titleFrame_.id());
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, titleWidth_, titleHeight_,
+                            GL_RGBA, GL_UNSIGNED_BYTE,
+                            titleFrames_ + frameBytes * static_cast<std::size_t>(frame));
+            titleFrameIndex_ = frame;
+        }
+        // GIF frame memory has its first row at v=0. The FBO presentation
+        // quad alone needs v=1 at the top.
+        pushQuadTL(0, 0, kVirtualWidth, kVirtualHeight, {1,1,1,1}, {0,0}, {1,1});
+        flush(titleFrame_.id());
+    }
+    presentFrame(framebufferWidth, framebufferHeight);
+    vertices_.clear();
+    // UI is composed after scene pixelation at the actual window resolution.
+    if (menuPage == 0) {
+        drawWorldLabels(world);
+        drawHud(world);
+    } else {
+        drawTitlePage(menuPage, uiTime, menuHover, fullscreen, animated);
+    }
+    flush(atlas_.id());
+    vertices_.swap(textVertices_);
+    flush(fontAtlas_.id());
+    vertices_.clear();
+    textVertices_.clear();
+}
+
+
+void Renderer::drawTitlePage(int page, float time, int hovered, bool fullscreen,
+                             bool animated) {
+    const glm::vec4 cream{1.0f,0.96f,0.77f,1};
+    const glm::vec4 ink{0.12f,0.20f,0.19f,1};
+    const glm::vec4 mint{0.39f,0.69f,0.59f,1};
+    const glm::vec4 gold{0.87f,0.62f,0.31f,1};
+    auto centered = [&](float cx,float y,float size,const glm::vec4& color,
+                        const std::string& text) {
+        const float x=std::round(cx-textWidth(text,size)*0.5f);
+        pushText(x,y,size,color,text,false);
+        // Single glyph pass preserves the counters and spacing of the pixel font.
     };
-
-    auto rect = [&](int x0, int y0, int x1, int y1, int r, int g, int b,
-                    int a = 255) {
-        for (int y = y0; y < y1; ++y) {
-            for (int x = x0; x < x1; ++x) {
-                put(x, y, r, g, b, a);
+    auto kawung = [&](float x,float y,float scale,const glm::vec4& color) {
+        for (const glm::vec2& p : {glm::vec2{-3,-3},glm::vec2{3,-3},
+                                  glm::vec2{-3,3},glm::vec2{3,3}}) {
+            pushDiamond(x+p.x*scale,y+p.y*scale,3*scale,2*scale,color);
+        }
+        pushRect(x-scale,y-scale,x+scale,y+scale,cream);
+    };
+    auto board = [&](float x,float y,float w,float h,bool active) {
+        auto capsule = [&](float bx,float by,float bw,float bh,
+                           const glm::vec4& color) {
+            // Six-pixel stairs instead of diagonal vector edges.
+            pushRect(bx+18,by,bx+bw-18,by+bh,color);
+            pushRect(bx+12,by+6,bx+bw-12,by+bh-6,color);
+            pushRect(bx+6,by+12,bx+bw-6,by+bh-12,color);
+            pushRect(bx,by+18,bx+bw,by+bh-18,color);
+        };
+        capsule(x-5,y+2,w+10,h+10,ink);
+        capsule(x-2,y-3,w+4,h+6,cream);
+        capsule(x+4,y+3,w-8,h-6,mint);
+        capsule(x+8,y+7,w-16,h-14,
+                active ? glm::vec4{0.63f,0.28f,0.19f,1}
+                       : glm::vec4{0.13f,0.39f,0.35f,1});
+        pushRect(x+22,y+5,x+w-22,y+8,{0.73f,0.89f,0.69f,1});
+        pushRect(x+22,y+h-9,x+w-22,y+h-5,{0.07f,0.27f,0.26f,1});
+        // Large woven end panels keep the label area clear.
+        if (w <= 320) {
+            for (float cx : {x+34,x+w-34}) {
+                pushRect(cx-16,y+10,cx+16,y+h-10,ink);
+                kawung(cx,y+h/2,2.0f,gold);
+                pushRect(cx-18,y+12,cx-16,y+h-12,cream);
+                pushRect(cx+16,y+12,cx+18,y+h-12,cream);
             }
         }
     };
 
-    // Solid white block used by colored quads (floor, shadows, tables).
-    rect(0, 0, 8, 8, 255, 255, 255, 255);
-
-    struct Palette {
-        int hair[3];
-        int skin[3];
-        int shirt[3];
-        int lower[3];
-        int belt[3];
-        int pants[3];
-        int shoes[3];
-        int accent[3];
+    const auto logoStart = vertices_.size();
+    const auto logoTextStart = textVertices_.size();
+    // Original block-letter logo, with stepped outline and terracotta depth.
+    // The letter pixels are geometry, so the mark is independent of UI fonts.
+    const unsigned char letters[5][7]={
+        {17,17,17,21,21,27,17}, // W
+        {14,17,17,31,17,17,17}, // A
+        {30,17,17,30,20,18,17}, // R
+        {17,17,17,17,17,10,4},  // V
+        {14,17,17,31,17,17,17}
     };
-
-    const Palette palettes[3] = {
-        {{45, 32, 25}, {232, 190, 150}, {238, 228, 205}, {46, 92, 62},
-         {165, 62, 45}, {55, 45, 40}, {35, 30, 28}, {120, 45, 35}},
-        {{30, 25, 22}, {225, 180, 140}, {215, 215, 215}, {52, 92, 150},
-         {30, 40, 60}, {40, 45, 55}, {25, 25, 30}, {35, 60, 100}},
-        {{35, 28, 24}, {210, 165, 125}, {150, 112, 72}, {110, 80, 55},
-         {70, 50, 35}, {60, 50, 40}, {30, 25, 22}, {90, 65, 45}},
+    auto logoLayer = [&](float dx,float dy,const glm::vec4& color) {
+        for (int letter=0;letter<5;++letter)
+            for (int row=0;row<7;++row)
+                for (int col=0;col<5;++col)
+                    if (letters[letter][row] & (1<<(4-col))) {
+                        const float x=436+letter*84.0f+col*14.0f+dx;
+                        const float y=104+row*14.0f+dy;
+                        pushRect(x,y,x+14,y+14,color);
+                    }
     };
-
-    auto drawCharacter = [&](int ox, int oy, int variant, const Palette& p) {
-        // Hair and face.
-        rect(ox + 4, oy + 1, ox + 12, oy + 5, p.hair[0], p.hair[1], p.hair[2]);
-        rect(ox + 4, oy + 4, ox + 5, oy + 8, p.hair[0], p.hair[1], p.hair[2]);
-        rect(ox + 11, oy + 4, ox + 12, oy + 8, p.hair[0], p.hair[1], p.hair[2]);
-        rect(ox + 5, oy + 4, ox + 11, oy + 10, p.skin[0], p.skin[1], p.skin[2]);
-        put(ox + 6, oy + 6, 30, 25, 22);
-        put(ox + 9, oy + 6, 30, 25, 22);
-
-        // Torso and arms.
-        rect(ox + 4, oy + 10, ox + 12, oy + 15, p.shirt[0], p.shirt[1], p.shirt[2]);
-        rect(ox + 2, oy + 11, ox + 4, oy + 17, p.shirt[0], p.shirt[1], p.shirt[2]);
-        rect(ox + 12, oy + 11, ox + 14, oy + 17, p.shirt[0], p.shirt[1], p.shirt[2]);
-        rect(ox + 2, oy + 17, ox + 4, oy + 18, p.skin[0], p.skin[1], p.skin[2]);
-        rect(ox + 12, oy + 17, ox + 14, oy + 18, p.skin[0], p.skin[1], p.skin[2]);
-
-        // Lower body, belt, legs, shoes.
-        rect(ox + 5, oy + 13, ox + 11, oy + 21, p.lower[0], p.lower[1], p.lower[2]);
-        rect(ox + 4, oy + 13, ox + 12, oy + 14, p.belt[0], p.belt[1], p.belt[2]);
-        rect(ox + 5, oy + 21, ox + 7, oy + 23, p.pants[0], p.pants[1], p.pants[2]);
-        rect(ox + 9, oy + 21, ox + 11, oy + 23, p.pants[0], p.pants[1], p.pants[2]);
-        rect(ox + 4, oy + 23, ox + 7, oy + 24, p.shoes[0], p.shoes[1], p.shoes[2]);
-        rect(ox + 9, oy + 23, ox + 12, oy + 24, p.shoes[0], p.shoes[1], p.shoes[2]);
-
-        if (variant == 1) {
-            // Satchel.
-            rect(ox + 12, oy + 14, ox + 15, oy + 19,
-                 p.accent[0], p.accent[1], p.accent[2]);
-        } else if (variant == 2) {
-            // Small briefcase.
-            rect(ox + 12, oy + 18, ox + 15, oy + 21,
-                 p.accent[0], p.accent[1], p.accent[2]);
-        }
+    // Curved batik wings tuck behind the letters. Four-pixel strips keep
+    // the flowing silhouette on the same pixel grid as the wordmark.
+    auto clothTop = [](float t) {
+        return std::round((150.0f-16.0f*t+20.0f*std::sin(t*6.28318f))/4)*4;
     };
-
-    const int offsets[3][2] = {{16, 8}, {48, 8}, {80, 8}};
-    for (int i = 0; i < 3; ++i) {
-        drawCharacter(offsets[i][0], offsets[i][1], i, palettes[i]);
-        characterUV_[i].topLeft = {
-            (static_cast<float>(offsets[i][0]) + 0.5f) / kAtlasWidth,
-            (static_cast<float>(offsets[i][1]) + 0.5f) / kAtlasHeight,
-        };
-        characterUV_[i].bottomRight = {
-            (static_cast<float>(offsets[i][0]) + 15.5f) / kAtlasWidth,
-            (static_cast<float>(offsets[i][1]) + 23.5f) / kAtlasHeight,
-        };
+    auto clothBottom = [&](float t) {
+        return clothTop(t)+std::round((70.0f-12.0f*t+8.0f*std::sin(t*6.28318f))/4)*4;
+    };
+    // One continuous cloth spans behind the wordmark and joins both ends.
+    // Its shallow drape meets the wings at their exact top and bottom edges.
+    for (int x=448;x<832;x+=4) {
+        const float t=(x-448)/384.0f;
+        const float drape=std::round(8.0f*std::sin(t*3.14159f)/4)*4;
+        const float top=clothTop(0)+drape;
+        const float bottom=clothBottom(0)+drape;
+        pushRect(x,top-4,x+4,bottom+8,ink);
+        pushRect(x,top,x+4,bottom,cream);
+        pushRect(x,top+4,x+4,bottom-4,gold);
+        pushRect(x,top+8,x+4,bottom-8,{0.39f,0.16f,0.12f,1});
+        pushRect(x,bottom-16,x+4,bottom-8,{0.24f,0.10f,0.10f,1});
     }
+    for (int x=462;x<832;x+=24) {
+        const float t=(x-448)/384.0f;
+        const float drape=std::round(8.0f*std::sin(t*3.14159f)/4)*4;
+        kawung(x,187+drape,1.5f,gold);
+        kawung(x,203+drape,1.0f,cream);
+    }
+    for (int side : {-1,1}) {
+        const float root=side<0?448.0f:832.0f;
+        auto strip = [&](float d,float top,float bottom,const glm::vec4& color) {
+            const float x=root+side*d;
+            pushRect(side<0?x-4:x,top,side<0?x:x+4,bottom,color);
+        };
+        for (int d=0;d<144;d+=4) {
+            const float t=d/144.0f;
+            const float curl=d>120?(d-120)*0.5f:0.0f;
+            strip(d,clothTop(t)+curl-4,clothBottom(t)-curl+8,ink);
+        }
+        for (int d=0;d<140;d+=4) {
+            const float t=d/144.0f;
+            const float curl=d>120?(d-120)*0.5f:0.0f;
+            const float top=clothTop(t)+curl,bottom=clothBottom(t)-curl;
+            strip(d,top,bottom,cream);
+            strip(d,top+4,bottom-4,gold);
+            strip(d,top+8,bottom-8,{0.39f,0.16f,0.12f,1});
+            // The outer end rolls back, exposing the darker reverse of the cloth.
+            if (d>108) {
+                strip(d,top+8,top+18,{0.22f,0.10f,0.09f,1});
+                strip(d,top+18,top+22,gold);
+            }
+            // A curved dark fold gives the cloth volume near its lower hem.
+            strip(d,bottom-16,bottom-8,{0.24f,0.10f,0.10f,1});
+        }
+        for (int d=18;d<124;d+=24) {
+            const float t=d/144.0f;
+            const float mid=(clothTop(t)+clothBottom(t))*0.5f;
+            kawung(root+side*d,mid+2,1.5f,gold);
+            if (d<66) kawung(root+side*d,mid+18,1.0f,cream);
+        }
 
-    whiteUV_ = {4.5f / kAtlasWidth, 4.5f / kAtlasHeight};
-    return atlas_.createRGBA(kAtlasWidth, kAtlasHeight, pixels.data(), error);
+    }
+    for (int y=-5;y<=5;y+=5)
+        for (int x=-5;x<=5;x+=5) logoLayer(x,y+10,ink);
+    logoLayer(0,12,{0.40f,0.17f,0.16f,1});
+    for (int y=-3;y<=3;y+=3)
+        for (int x=-3;x<=3;x+=3) logoLayer(x,y,cream);
+    logoLayer(0,0,{0.76f,0.39f,0.23f,1});
+    // Top faces of the pixel letters catch the same warm light as the roof.
+    for (int letter=0;letter<5;++letter)
+        for (int col=0;col<5;++col)
+            if (letters[letter][0] & (1<<(4-col)))
+                pushRect(436+letter*84.0f+col*14,104,
+                         450+letter*84.0f+col*14,108,gold);
+    // Folded name ribbon connects the cloth wings beneath the wordmark.
+    for (int side : {-1,1}) {
+        const float x=side<0?477.0f:803.0f;
+        pushPoly4({x-side*30,239},{x+side*34,247},
+                  {x+side*26,285},{x-side*30,275},ink);
+        pushPoly4({x-side*26,244},{x+side*28,251},
+                  {x+side*20,279},{x-side*26,271},{0.54f,0.23f,0.16f,1});
+        kawung(x+side*8,260,1.2f,gold);
+    }
+    pushRect(499,227,781,278,ink);
+    pushRect(503,231,777,274,gold);
+    pushRect(507,235,773,270,{0.18f,0.29f,0.24f,1});
+    centered(640,237,3.5f,cream,"WARUNG JAVA");
+    // Move geometry and text together, leaving menu hit targets stationary.
+    const float floatY=animated?std::round(6.0f*std::sin(time*1.35f)):0.0f;
+    for (auto i=logoStart;i<vertices_.size();++i)
+        vertices_[i].position.y+=floatY;
+    for (auto i=logoTextStart;i<textVertices_.size();++i)
+        textVertices_[i].position.y+=floatY;
+    if (page==1) {
+        // A compact, central menu leaves the illustrated warung visible.
+        const char* labels[]={"MULAI","SETTING","KREDIT","KELUAR"};
+        for (int i=0;i<4;++i) {
+            const float y=321+i*76.0f;
+            board(490,y,300,58,hovered==i);
+            centered(640,y+12,3.5f,cream,labels[i]);
+            if (hovered==i) {
+                pushPoly4({466,y+20},{466,y+38},{478,y+29},{478,y+29},cream);
+            }
+        }
+        pushRect(310,633,970,671,{0.10f,0.13f,0.12f,0.93f});
+        centered(640,641,2.4f,{0.96f,0.96f,0.84f,1},
+                 "Enter: mulai    S: setting    C: kredit");
+    } else {
+        board(367,316,546,293,false);
+        centered(640,335,3.7f,cream,page==2?"Kredit":"Setting");
+        if (page==2) {
+            centered(640,394,2.2f,cream,"Tim pembuat");
+            centered(640,435,2.1f,cream,"Nama dan NIM belum diisi");
+            centered(640,489,1.7f,cream,"Font: Gohu Pixel");
+            centered(640,518,1.7f,cream,"Animasi latar: aset proyek WARVA");
+        } else {
+            board(408,393,464,58,hovered==4);
+            pushText(430,410,2.4f,cream,"Layar penuh",false);
+            pushText(754,410,2.4f,cream,fullscreen?"Aktif":"Mati",false);
+            board(408,474,464,58,hovered==5);
+            pushText(430,491,2.4f,cream,"Animasi latar",false);
+            pushText(754,491,2.4f,cream,animated?"Aktif":"Mati",false);
+            centered(640,565,1.7f,cream,"Klik untuk mengubah pengaturan");
+        }
+        board(530,633,220,48,hovered==6);
+        centered(640,643,2.5f,cream,"Kembali");
+    }
 }
 
-void Renderer::render(const World& world, int framebufferWidth, int framebufferHeight) {
-    beginFrame(framebufferWidth, framebufferHeight);
-    vertices_.clear();
-    drawFloor(world);
-    drawHover(world);
-    drawShadows(world);
-    drawEntities(world);
-    flush();
+void Renderer::beginFrame() {
+    glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo_);
+    glViewport(0, 0, kSceneWidth, kSceneHeight);
+    glClearColor(0.055f, 0.042f, 0.035f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
 }
 
-void Renderer::beginFrame(int framebufferWidth, int framebufferHeight) {
-    if (framebufferWidth <= 0 || framebufferHeight <= 0) return;
-
+void Renderer::presentFrame(int framebufferWidth, int framebufferHeight) {
     const float targetAspect = kVirtualWidth / kVirtualHeight;
     int viewWidth = 0;
     int viewHeight = 0;
@@ -232,24 +705,284 @@ void Renderer::beginFrame(int framebufferWidth, int framebufferHeight) {
         offsetY = (framebufferHeight - viewHeight) / 2;
     }
 
-    glViewport(offsetX, offsetY, viewWidth, viewHeight);
-    glClearColor(0.09f, 0.075f, 0.065f, 1.0f);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    glClearColor(0.015f, 0.012f, 0.010f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
+
+    glViewport(offsetX, offsetY, viewWidth, viewHeight);
+    vertices_.clear();
+    pushQuadTL(0.0f, 0.0f, kVirtualWidth, kVirtualHeight,
+               {1.0f, 1.0f, 1.0f, 1.0f}, {0.0f, 1.0f}, {1.0f, 0.0f});
+    flush(sceneTexture_, true);
+}
+
+void Renderer::drawBackground(const World& world) {
+    const glm::vec4 top{0.035f, 0.075f, 0.16f, 1.0f};
+    const glm::vec4 bottom{0.11f, 0.15f, 0.23f, 1.0f};
+    pushGradientRect(0.0f, 0.0f, kVirtualWidth, kVirtualHeight, top, top,
+                     bottom, bottom);
+
+    // Rooftop city backdrop: stepped silhouettes and crisp lit windows keep
+    // the horizon legible without competing with the playable floor.
+    const glm::vec4 farCity{0.055f, 0.12f, 0.23f, 1.0f};
+    const glm::vec4 nearCity{0.075f, 0.14f, 0.25f, 1.0f};
+    const glm::vec4 windowCool{0.48f, 0.72f, 0.91f, 0.78f};
+    const glm::vec4 windowWarm{0.98f, 0.72f, 0.39f, 0.82f};
+    for (int i = 0; i < 18; ++i) {
+        const float x = static_cast<float>(i) * 76.0f - 12.0f;
+        const float width = 42.0f + static_cast<float>((i * 7) % 5) * 7.0f;
+        const float height = 68.0f + static_cast<float>((i * 37) % 105);
+        const float base = 245.0f;
+        const glm::vec4 building = (i % 3 == 0) ? nearCity : farCity;
+        pushRect(x - 4.0f, base - height - 5.0f, x + width + 4.0f,
+                 base + 2.0f, {0.035f, 0.075f, 0.14f, 1.0f});
+        pushRect(x, base - height, x + width, base,
+                 building);
+        pushRect(x + 4.0f, base - height + 5.0f, x + width - 4.0f,
+                 base - height + 8.0f, {0.16f, 0.25f, 0.38f, 1.0f});
+        const int columns = std::max(1, static_cast<int>((width - 12.0f) / 11.0f));
+        const int rows = std::max(1, static_cast<int>((height - 18.0f) / 17.0f));
+        for (int row = 0; row < rows; ++row) {
+            for (int column = 0; column < columns; ++column) {
+                const int seed = i * 17 + row * 11 + column * 7;
+                if (seed % 5 == 0) continue;
+                const float wx = x + 6.0f + static_cast<float>(column) * 11.0f;
+                const float wy = base - height + 15.0f + static_cast<float>(row) * 17.0f;
+                const glm::vec4 light = seed % 4 == 0 ? windowWarm : windowCool;
+                pushRect(wx, wy, wx + 4.0f, wy + 7.0f, light);
+            }
+        }
+    }
+    // A stepped moon and a few hard-edged stars complete the night-sky layer.
+    pushRect(1048.0f, 52.0f, 1084.0f, 88.0f, {0.96f, 0.82f, 0.56f, 0.95f});
+    pushRect(1054.0f, 46.0f, 1084.0f, 82.0f, {0.96f, 0.82f, 0.56f, 0.95f});
+    pushRect(1070.0f, 44.0f, 1088.0f, 78.0f, top);
+    const glm::vec4 star{0.90f, 0.89f, 0.72f, 0.78f};
+    for (int i = 0; i < 24; ++i) {
+        const float sx = 24.0f + std::fmod(i * 173.0f, 1220.0f);
+        const float sy = 18.0f + std::fmod(i * 47.0f, 115.0f);
+        const float size = i % 4 == 0 ? 3.0f : 2.0f;
+        pushRect(sx, sy, sx + size, sy + size, star);
+    }
+    // Rooftop guard rail sits at the skyline edge, like the reference scene.
+    pushRect(0.0f, 246.0f, kVirtualWidth, 253.0f,
+             {0.22f, 0.12f, 0.11f, 1.0f});
+    pushRect(0.0f, 249.0f, kVirtualWidth, 252.0f,
+             {0.72f, 0.32f, 0.20f, 1.0f});
+
+    // Warm light pooling behind the dining floor.
+    pushCircle(640.0f, 370.0f, 390.0f, {1.0f, 0.58f, 0.26f, 0.020f}, 28);
+    pushCircle(640.0f, 370.0f, 300.0f, {1.0f, 0.62f, 0.28f, 0.028f}, 24);
+    pushCircle(640.0f, 360.0f, 210.0f, {1.0f, 0.68f, 0.34f, 0.036f}, 20);
+
+    auto lightString = [&](float x0, float y0, float x1, float y1, float sag,
+                           int bulbCount) {
+        auto point = [&](float t) {
+            const float mt = 1.0f - t;
+            const float controlX = (x0 + x1) * 0.5f;
+            const float controlY = (y0 + y1) * 0.5f + sag;
+            return glm::vec2{
+                mt * mt * x0 + 2.0f * mt * t * controlX + t * t * x1,
+                mt * mt * y0 + 2.0f * mt * t * controlY + t * t * y1,
+            };
+        };
+
+        constexpr int kSegments = 30;
+        glm::vec2 previous = point(0.0f);
+        for (int i = 1; i <= kSegments; ++i) {
+            const glm::vec2 current =
+                point(static_cast<float>(i) / static_cast<float>(kSegments));
+            pushLine(previous.x, previous.y, current.x, current.y, 1.5f,
+                     {0.16f, 0.12f, 0.09f, 0.9f});
+            previous = current;
+        }
+
+        for (int bulb = 1; bulb < bulbCount; ++bulb) {
+            const float t = static_cast<float>(bulb) / static_cast<float>(bulbCount);
+            const glm::vec2 p = point(t);
+            const float flicker =
+                0.85f + 0.15f * std::sin(world.elapsed() * 2.6f + bulb * 1.7f);
+            pushCircle(p.x, p.y, 14.0f,
+                       {1.0f, 0.72f, 0.30f, 0.022f * flicker}, 12);
+            pushCircle(p.x, p.y, 8.0f,
+                       {1.0f, 0.78f, 0.38f, 0.055f * flicker}, 10);
+            pushCircle(p.x, p.y, 3.4f,
+                       {1.0f, 0.88f, 0.55f, 0.9f * flicker}, 8);
+            pushCircle(p.x - 0.8f, p.y - 1.0f, 1.2f,
+                       {1.0f, 0.98f, 0.80f, 0.9f}, 6);
+        }
+    };
+
+    lightString(40.0f, 64.0f, 660.0f, 88.0f, 44.0f, 9);
+    lightString(610.0f, 84.0f, 1240.0f, 54.0f, 52.0f, 10);
+
+    // Slow warm dust motes.
+    for (int i = 0; i < 30; ++i) {
+        const float baseX = 50.0f + std::fmod(static_cast<float>(i) * 173.0f, 1180.0f);
+        const float baseY = 150.0f + std::fmod(static_cast<float>(i) * 97.0f, 430.0f);
+        const float rise =
+            std::fmod(world.elapsed() * 9.0f + static_cast<float>(i) * 31.0f, 90.0f);
+        const float x =
+            baseX + std::sin(world.elapsed() * 0.45f + static_cast<float>(i) * 0.8f) * 14.0f;
+        const float y = baseY - rise;
+        const float alpha =
+            0.045f + 0.045f * (0.5f + 0.5f * std::sin(world.elapsed() * 1.7f + i));
+        pushCircle(x, y, 1.4f + static_cast<float>(i % 3) * 0.5f,
+                   {1.0f, 0.82f, 0.52f, alpha}, 6);
+    }
 }
 
 void Renderer::drawFloor(const World& world) {
-    for (int y = 0; y < world.gridHeight(); ++y) {
-        for (int x = 0; x < world.gridWidth(); ++x) {
-            const ScreenPoint center =
+    const int width = world.gridWidth();
+    const int height = world.gridHeight();
+    const float halfWidth = static_cast<float>(width) * (kTileWidth * 0.5f);
+    const float halfHeight = static_cast<float>(height) * (kTileHeight * 0.5f);
+    const ScreenPoint center = tileToScreen(
+        (static_cast<float>(width) - 1.0f) * 0.5f,
+        (static_cast<float>(height) - 1.0f) * 0.5f);
+
+    pushDiamond(center.x, center.y + 8.0f, halfWidth + 18.0f,
+                halfHeight + 12.0f, {0.06f, 0.04f, 0.03f, 0.55f});
+    pushDiamond(center.x, center.y, halfWidth + 10.0f, halfHeight + 7.0f,
+                {0.17f, 0.11f, 0.075f, 1.0f});
+    pushDiamond(center.x, center.y, halfWidth + 4.0f, halfHeight + 2.0f,
+                {0.27f, 0.18f, 0.115f, 1.0f});
+
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const ScreenPoint tile =
                 tileToScreen(static_cast<float>(x), static_cast<float>(y));
-            const bool alternate = ((x + y) & 1) == 0;
-            const glm::vec4 color = alternate
-                ? glm::vec4(0.42f, 0.35f, 0.27f, 1.0f)
-                : glm::vec4(0.37f, 0.31f, 0.24f, 1.0f);
-            pushDiamond(center.x, center.y, kTileWidth * 0.5f - 1.0f,
-                        kTileHeight * 0.5f - 1.0f, color);
+            const float hash =
+                std::fmod((static_cast<float>(x) * 37.0f +
+                           static_cast<float>(y) * 71.0f) *
+                              0.618034f,
+                          1.0f);
+
+            glm::vec4 plank = ((x + y) & 1) != 0
+                                  ? glm::vec4{0.47f, 0.33f, 0.21f, 1.0f}
+                                  : glm::vec4{0.43f, 0.30f, 0.19f, 1.0f};
+            plank.r += hash * 0.03f;
+            plank.g += hash * 0.02f;
+            plank.b += hash * 0.01f;
+
+            pushDiamond(tile.x, tile.y, 32.4f, 16.4f,
+                        {0.19f, 0.125f, 0.085f, 1.0f});
+            pushDiamond(tile.x, tile.y, 31.2f, 15.5f, plank);
+
+            if (((x * 3 + y * 5) % 4) == 0) {
+                pushLine(tile.x - 18.0f, tile.y - 3.0f, tile.x + 5.0f,
+                         tile.y + 5.0f, 1.2f,
+                         {0.20f, 0.13f, 0.08f, 0.18f});
+            } else if (((x * 5 + y * 3) % 5) == 0) {
+                pushLine(tile.x - 4.0f, tile.y - 8.0f, tile.x + 14.0f,
+                         tile.y + 1.0f, 1.2f,
+                         {0.72f, 0.56f, 0.36f, 0.10f});
+            }
+
+            if (((x + y) & 1) == 0) {
+                pushLine(tile.x - 31.0f, tile.y, tile.x, tile.y - 15.0f, 1.0f,
+                         {0.78f, 0.62f, 0.40f, 0.10f});
+            }
         }
     }
+
+    // Batik rugs under two of the tables.
+    auto drawRug = [&](float cx, float cy, float rugHalfWidth,
+                       float rugHalfHeight, const glm::vec4& outer,
+                       const glm::vec4& inner, const glm::vec4& border) {
+        pushDiamond(cx, cy + 2.0f, rugHalfWidth + 4.0f, rugHalfHeight + 2.0f,
+                    {0.06f, 0.03f, 0.02f, 0.35f});
+        pushDiamond(cx, cy, rugHalfWidth, rugHalfHeight, border);
+        pushDiamond(cx, cy, rugHalfWidth - 5.0f, rugHalfHeight - 3.0f, outer);
+        pushDiamond(cx, cy, rugHalfWidth - 10.0f, rugHalfHeight - 6.0f, inner);
+        pushDiamond(cx, cy, rugHalfWidth - 14.0f, rugHalfHeight - 8.0f,
+                    {border.r, border.g, border.b, 0.9f});
+        pushDiamond(cx, cy, rugHalfWidth - 17.0f, rugHalfHeight - 10.0f, inner);
+
+        const float offsetX = rugHalfWidth * 0.58f;
+        const float offsetY = rugHalfHeight * 0.50f;
+        const glm::vec2 motifOffsets[] = {
+            {-offsetX, 0.0f},          {offsetX, 0.0f},
+            {0.0f, -offsetY},          {0.0f, offsetY},
+            {-offsetX * 0.5f, -offsetY * 0.5f},
+            {offsetX * 0.5f, offsetY * 0.5f},
+            {-offsetX * 0.5f, offsetY * 0.5f},
+            {offsetX * 0.5f, -offsetY * 0.5f},
+        };
+        for (const glm::vec2& offset : motifOffsets) {
+            pushDiamond(cx + offset.x, cy + offset.y, 4.0f, 2.0f,
+                        {border.r, border.g, border.b, 0.9f});
+        }
+        pushDiamond(cx, cy, 18.0f, 9.0f, {border.r, border.g, border.b, 0.9f});
+        pushDiamond(cx, cy, 14.0f, 7.0f, inner);
+
+        for (int i = -4; i <= 4; ++i) {
+            const float fy = cy + static_cast<float>(i) * (rugHalfHeight / 5.0f);
+            pushLine(cx - rugHalfWidth, fy, cx - rugHalfWidth - 6.0f, fy + 3.0f,
+                     1.4f, {border.r, border.g, border.b, 0.85f});
+            pushLine(cx + rugHalfWidth, fy, cx + rugHalfWidth + 6.0f, fy + 3.0f,
+                     1.4f, {border.r, border.g, border.b, 0.85f});
+        }
+    };
+
+    const ScreenPoint redRug = tileToScreen(8.0f, 8.0f);
+    drawRug(redRug.x, redRug.y, 104.0f, 52.0f, {0.50f, 0.13f, 0.12f, 1.0f},
+            {0.58f, 0.17f, 0.15f, 1.0f}, {0.84f, 0.72f, 0.47f, 1.0f});
+
+    const ScreenPoint tealRug = tileToScreen(2.0f, 5.0f);
+    drawRug(tealRug.x, tealRug.y, 82.0f, 41.0f, {0.13f, 0.34f, 0.32f, 1.0f},
+            {0.17f, 0.42f, 0.38f, 1.0f}, {0.85f, 0.70f, 0.42f, 1.0f});
+
+    const glm::vec2 top{center.x, center.y - halfHeight};
+    const glm::vec2 right{center.x + halfWidth, center.y};
+    const glm::vec2 bottom{center.x, center.y + halfHeight};
+    const glm::vec2 left{center.x - halfWidth, center.y};
+    const glm::vec4 trim{0.56f, 0.40f, 0.25f, 0.85f};
+    pushLine(top.x, top.y, right.x, right.y, 5.0f, trim);
+    pushLine(right.x, right.y, bottom.x, bottom.y, 5.0f, trim);
+    pushLine(bottom.x, bottom.y, left.x, left.y, 5.0f, trim);
+    pushLine(left.x, left.y, top.x, top.y, 5.0f, trim);
+
+    // Low bamboo fence along the two back edges of the dining floor.
+    auto fenceEdge = [&](const glm::vec2& from, const glm::vec2& to) {
+        constexpr int kPosts = 8;
+        for (int i = 0; i < kPosts; ++i) {
+            const float t0 = static_cast<float>(i) / kPosts;
+            const float t1 = static_cast<float>(i + 1) / kPosts;
+            const glm::vec2 a{from.x + (to.x - from.x) * t0,
+                              from.y + (to.y - from.y) * t0};
+            const glm::vec2 b{from.x + (to.x - from.x) * t1,
+                              from.y + (to.y - from.y) * t1};
+            pushLine(a.x, a.y - 20.0f, b.x, b.y - 20.0f, 3.0f,
+                     {0.52f, 0.37f, 0.22f, 1.0f});
+            pushLine(a.x, a.y - 10.0f, b.x, b.y - 10.0f, 2.5f,
+                     {0.44f, 0.30f, 0.18f, 1.0f});
+        }
+        for (int i = 0; i <= kPosts; ++i) {
+            const float t = static_cast<float>(i) / kPosts;
+            const glm::vec2 p{from.x + (to.x - from.x) * t,
+                              from.y + (to.y - from.y) * t};
+            pushRect(p.x - 2.5f, p.y - 28.0f, p.x + 2.5f, p.y + 3.0f,
+                     {0.34f, 0.22f, 0.13f, 1.0f});
+            pushRect(p.x - 1.5f, p.y - 27.0f, p.x + 1.5f, p.y + 2.0f,
+                     {0.58f, 0.41f, 0.24f, 1.0f});
+            pushDiamond(p.x, p.y - 29.0f, 4.5f, 2.5f,
+                        {0.68f, 0.50f, 0.30f, 1.0f});
+        }
+    };
+    fenceEdge(top, left);
+    fenceEdge(top, right);
+
+    auto tuft = [&](float x, float y) {
+        pushLine(x, y, x - 5.0f, y - 12.0f, 2.0f, {0.24f, 0.42f, 0.22f, 0.9f});
+        pushLine(x, y, x + 1.0f, y - 15.0f, 2.0f, {0.30f, 0.50f, 0.26f, 0.9f});
+        pushLine(x, y, x + 7.0f, y - 10.0f, 2.0f, {0.20f, 0.36f, 0.18f, 0.9f});
+    };
+    tuft(left.x - 6.0f, left.y + 6.0f);
+    tuft(right.x + 6.0f, right.y + 6.0f);
+    tuft(top.x + 8.0f, top.y - 6.0f);
+    tuft(bottom.x - 10.0f, bottom.y + 8.0f);
 }
 
 void Renderer::drawHover(const World& world) {
@@ -258,47 +991,551 @@ void Renderer::drawHover(const World& world) {
     const ScreenPoint center = tileToScreen(
         static_cast<float>(world.hoverX()), static_cast<float>(world.hoverY()));
     const glm::vec4 color = world.hoverBlocked()
-        ? glm::vec4(0.85f, 0.25f, 0.20f, 0.38f)
-        : glm::vec4(0.95f, 0.80f, 0.30f, 0.30f);
-    pushDiamond(center.x, center.y, kTileWidth * 0.5f - 2.0f,
-                kTileHeight * 0.5f - 1.0f, color);
+                                ? glm::vec4{0.90f, 0.28f, 0.22f, 1.0f}
+                                : glm::vec4{0.96f, 0.78f, 0.34f, 1.0f};
+    const float pulse =
+        0.5f + 0.5f * std::sin(world.elapsed() * 4.0f + static_cast<float>(world.hoverX()));
+    const float alpha = 0.55f + 0.25f * pulse;
+
+    pushDiamond(center.x, center.y, 30.0f, 15.0f,
+                {color.r, color.g, color.b, 0.10f});
+    pushDiamond(center.x, center.y, 28.0f, 14.0f,
+                {color.r, color.g, color.b, 0.08f + 0.04f * pulse});
+
+    const glm::vec4 edge{color.r, color.g, color.b, alpha};
+    pushLine(center.x, center.y - 14.0f, center.x + 28.0f, center.y, 2.5f, edge);
+    pushLine(center.x + 28.0f, center.y, center.x, center.y + 14.0f, 2.5f, edge);
+    pushLine(center.x, center.y + 14.0f, center.x - 28.0f, center.y, 2.5f, edge);
+    pushLine(center.x - 28.0f, center.y, center.x, center.y - 14.0f, 2.5f, edge);
 }
 
 void Renderer::drawShadows(const World& world) {
     for (const Character& character : world.characters()) {
         const ScreenPoint foot =
             tileToScreen(character.position.x, character.position.y);
-        pushDiamond(foot.x, foot.y + 2.0f, 19.0f, 8.5f,
-                    glm::vec4(0.0f, 0.0f, 0.0f, 0.28f));
+        pushDiamond(foot.x, foot.y + 3.0f, 22.0f, 9.0f,
+                    {0.0f, 0.0f, 0.0f, 0.30f});
         if (character.player) {
-            pushDiamond(foot.x, foot.y + 2.0f, 24.0f, 11.0f,
-                        glm::vec4(0.95f, 0.78f, 0.30f, 0.22f));
+            pushDiamond(foot.x, foot.y + 3.0f, 25.0f, 10.5f,
+                        {0.95f, 0.75f, 0.32f, 0.12f});
         }
     }
+
     for (const Table& table : world.tables()) {
         const ScreenPoint foot = tileToScreen(table.position.x, table.position.y);
-        pushDiamond(foot.x, foot.y + 2.0f, 28.0f, 12.0f,
-                    glm::vec4(0.0f, 0.0f, 0.0f, 0.30f));
+        pushDiamond(foot.x, foot.y + 3.0f, 48.0f, 21.0f,
+                    {0.0f, 0.0f, 0.0f, 0.32f});
+    }
+
+    for (const Prop& prop : world.props()) {
+        const ScreenPoint foot = tileToScreen(prop.position.x, prop.position.y);
+        switch (prop.kind) {
+        case PropKind::Counter:
+            pushDiamond(foot.x, foot.y + 8.0f, 118.0f, 52.0f,
+                        {0.0f, 0.0f, 0.0f, 0.35f});
+            break;
+        case PropKind::Plant:
+            pushDiamond(foot.x, foot.y + 2.0f, 18.0f, 8.0f,
+                        {0.0f, 0.0f, 0.0f, 0.28f});
+            break;
+        case PropKind::Barrel:
+            pushDiamond(foot.x, foot.y + 2.0f, 15.0f, 7.0f,
+                        {0.0f, 0.0f, 0.0f, 0.28f});
+            break;
+        case PropKind::Crate:
+            pushDiamond(foot.x, foot.y + 2.0f, 24.0f, 10.0f,
+                        {0.0f, 0.0f, 0.0f, 0.28f});
+            break;
+        }
     }
 }
 
 void Renderer::drawEntities(const World& world) {
     for (const Renderable& item : world.renderables()) {
-        const ScreenPoint foot = tileToScreen(item.foot.x, item.foot.y);
+        const ScreenPoint anchor = tileToScreen(item.foot.x, item.foot.y);
+        const glm::vec2 foot{anchor.x, anchor.y};
+
         if (item.kind == Renderable::Kind::Character) {
-            const CharacterUV& uv = characterUV_[item.variant % 3];
-            pushQuad(foot.x, foot.y, 48.0f, 64.0f, glm::vec4(1.0f),
-                     uv.topLeft, uv.bottomRight);
+            const Character& character = world.characters()[item.id];
+            const float bob =
+                character.moving
+                    ? std::sin(world.elapsed() * 11.0f +
+                               static_cast<float>(character.id) * 1.3f) *
+                          1.8f
+                    : std::sin(world.elapsed() * 1.8f +
+                               static_cast<float>(character.id)) *
+                          0.6f;
+            const float sway =
+                character.moving
+                    ? std::sin(world.elapsed() * 5.5f +
+                               static_cast<float>(character.id)) *
+                          1.2f
+                    : 0.0f;
+            const int frame =
+                character.moving
+                    ? (static_cast<int>(world.elapsed() * 9.0f) & 1)
+                    : 0;
+            const CharacterUV& uv =
+                characterUV_[character.variant % 4][frame];
+
+            glm::vec2 uv0 = uv.topLeft;
+            glm::vec2 uv1 = uv.bottomRight;
+            if (character.facing < 0) std::swap(uv0.x, uv1.x);
+
+            pushQuad(foot.x + sway, foot.y + bob, 64.0f, 96.0f,
+                     {1.0f, 1.0f, 1.0f, 1.0f}, uv0, uv1);
+        } else if (item.kind == Renderable::Kind::Table) {
+            drawTable(world, foot, item.id % 3);
         } else {
-            // Table body, then a darker and a lighter top diamond.
-            pushQuad(foot.x, foot.y, 52.0f, 30.0f,
-                     glm::vec4(0.45f, 0.30f, 0.18f, 1.0f), whiteUV_, whiteUV_);
-            pushDiamond(foot.x, foot.y - 30.0f, 31.0f, 15.0f,
-                        glm::vec4(0.32f, 0.21f, 0.13f, 1.0f));
-            pushDiamond(foot.x, foot.y - 30.0f, 28.0f, 13.0f,
-                        glm::vec4(0.60f, 0.42f, 0.25f, 1.0f));
+            switch (item.propKind) {
+            case PropKind::Counter:
+                drawCounter(world, foot);
+                break;
+            case PropKind::Plant:
+                drawPlant(world, foot, item.variant);
+                break;
+            case PropKind::Barrel:
+                drawBarrel(foot);
+                break;
+            case PropKind::Crate:
+                drawCrate(foot, item.variant);
+                break;
+            }
         }
     }
+}
+
+void Renderer::drawTable(const World& world, const glm::vec2& foot, int variant) {
+    const glm::vec4 cloth[3] = {
+        {0.71f, 0.56f, 0.35f, 1.0f},
+        {0.53f, 0.27f, 0.18f, 1.0f},
+        {0.22f, 0.39f, 0.32f, 1.0f},
+    };
+    const glm::vec4 clothDark[3] = {
+        {0.44f, 0.30f, 0.17f, 1.0f},
+        {0.34f, 0.14f, 0.10f, 1.0f},
+        {0.12f, 0.25f, 0.20f, 1.0f},
+    };
+    const int index = ((variant % 3) + 3) % 3;
+    const glm::vec4 border{0.90f, 0.79f, 0.56f, 1.0f};
+    const float topY = foot.y - 40.0f;
+
+    drawStool(foot.x - 44.0f, foot.y - 2.0f, index);
+    drawStool(foot.x + 44.0f, foot.y - 2.0f, index);
+
+    pushPoly4({foot.x - 44.0f, topY}, {foot.x, topY + 22.0f},
+              {foot.x, topY + 40.0f}, {foot.x - 44.0f, topY + 18.0f},
+              clothDark[index]);
+    pushPoly4({foot.x, topY + 22.0f}, {foot.x + 44.0f, topY},
+              {foot.x + 44.0f, topY + 18.0f}, {foot.x, topY + 40.0f},
+              cloth[index]);
+
+    pushDiamond(foot.x, topY, 47.0f, 23.5f, border);
+    pushDiamond(foot.x, topY, 43.0f, 21.5f, cloth[index]);
+
+    // Small kawung-inspired repeats read as woven fabric at gameplay scale.
+    for (int row = -1; row <= 1; ++row) {
+        for (int column = -2; column <= 2; ++column) {
+            const float px = foot.x + static_cast<float>(column) * 13.0f;
+            const float py = topY + static_cast<float>(row) * 7.0f;
+            const glm::vec4 motif = index == 1
+                                        ? glm::vec4{0.91f, 0.70f, 0.47f, 0.82f}
+                                        : glm::vec4{0.91f, 0.77f, 0.53f, 0.78f};
+            pushDiamond(px, py, 3.2f, 1.8f, motif);
+            pushDiamond(px - 2.0f, py, 1.2f, 1.0f, motif);
+            pushDiamond(px + 2.0f, py, 1.2f, 1.0f, motif);
+        }
+    }
+
+    for (int i = 0; i <= 5; ++i) {
+        const float t = static_cast<float>(i) / 5.0f;
+        const float leftX = foot.x - 44.0f + t * 44.0f;
+        const float leftY = topY + 18.0f + t * 22.0f;
+        pushLine(leftX, leftY, leftX, leftY + 4.0f, 1.5f,
+                 {0.92f, 0.82f, 0.60f, 0.9f});
+        const float rightX = foot.x + t * 44.0f;
+        const float rightY = topY + 40.0f - t * 22.0f;
+        pushLine(rightX, rightY, rightX, rightY + 4.0f, 1.5f,
+                 {0.92f, 0.82f, 0.60f, 0.9f});
+    }
+
+    auto plate = [&](float px, float py, const glm::vec4& food) {
+        pushDiamond(px, py, 9.0f, 4.5f, {0.96f, 0.92f, 0.82f, 1.0f});
+        pushDiamond(px, py, 7.0f, 3.5f, {0.88f, 0.83f, 0.72f, 1.0f});
+        pushCircle(px, py - 1.0f, 2.8f, food, 8);
+    };
+    plate(foot.x - 14.0f, topY + 3.0f, {0.82f, 0.48f, 0.20f, 1.0f});
+    plate(foot.x + 14.0f, topY - 2.0f, {0.55f, 0.28f, 0.14f, 1.0f});
+
+    pushRect(foot.x + 1.0f, topY - 16.0f, foot.x + 6.0f, topY - 7.0f,
+             {0.62f, 0.82f, 0.84f, 0.9f});
+    pushLine(foot.x + 1.0f, topY - 16.0f, foot.x + 6.0f, topY - 16.0f, 1.2f,
+             {0.92f, 0.98f, 0.96f, 0.9f});
+
+    for (int i = 0; i < 2; ++i) {
+        const float t = std::fmod(world.elapsed() * 0.8f + static_cast<float>(i) * 0.5f,
+                                  1.0f);
+        const float rise = t * 18.0f;
+        const float alpha = (1.0f - t) * 0.22f;
+        pushCircle(foot.x - 14.0f + static_cast<float>(i) * 28.0f,
+                   topY - 4.0f - rise, 2.5f + rise * 0.08f,
+                   {0.95f, 0.90f, 0.82f, alpha}, 8);
+    }
+}
+
+void Renderer::drawStool(float x, float y, int variant) {
+    const float tint = variant == 1 ? 0.03f : (variant == 2 ? -0.02f : 0.0f);
+    const glm::vec4 wood{0.50f + tint, 0.34f + tint, 0.20f + tint, 1.0f};
+    const glm::vec4 dark{0.30f, 0.20f, 0.12f, 1.0f};
+
+    pushLine(x - 7.0f, y - 10.0f, x - 8.0f, y, 2.0f, dark);
+    pushLine(x + 7.0f, y - 10.0f, x + 8.0f, y, 2.0f, dark);
+    pushDiamond(x, y - 13.0f, 12.0f, 6.0f, dark);
+    pushDiamond(x, y - 14.0f, 10.0f, 5.0f, wood);
+}
+
+void Renderer::drawCounter(const World& world, const glm::vec2& foot) {
+    const float cx = foot.x;
+    const float baseY = foot.y;
+    const float counterY = baseY - 56.0f;
+    const float counterHalfWidth = 95.0f;
+    const float counterHalfHeight = 40.0f;
+    const float roofY = baseY - 118.0f;
+    const float roofHalfWidth = 112.0f;
+    const float roofHalfHeight = 48.0f;
+
+    const glm::vec4 wood{0.48f, 0.32f, 0.19f, 1.0f};
+    const glm::vec4 woodDark{0.30f, 0.19f, 0.11f, 1.0f};
+    const glm::vec4 woodLight{0.60f, 0.42f, 0.25f, 1.0f};
+    const glm::vec4 red{0.64f, 0.17f, 0.14f, 1.0f};
+    const glm::vec4 redDark{0.42f, 0.09f, 0.08f, 1.0f};
+
+    // Roof posts.
+    pushLine(cx - roofHalfWidth + 12.0f, roofY + 12.0f,
+             cx - counterHalfWidth + 8.0f, counterY, 6.0f, woodDark);
+    pushLine(cx + roofHalfWidth - 12.0f, roofY + 12.0f,
+             cx + counterHalfWidth - 8.0f, counterY, 6.0f, woodDark);
+
+    // Counter body.
+    pushPoly4({cx - counterHalfWidth, counterY},
+              {cx, counterY + counterHalfHeight},
+              {cx, baseY + 8.0f},
+              {cx - counterHalfWidth, counterY + 34.0f}, woodDark);
+    pushPoly4({cx, counterY + counterHalfHeight}, {cx + counterHalfWidth, counterY},
+              {cx + counterHalfWidth, counterY + 34.0f}, {cx, baseY + 8.0f},
+              wood);
+    pushDiamond(cx, counterY, counterHalfWidth, counterHalfHeight, woodLight);
+    pushLine(cx - counterHalfWidth + 14.0f, counterY - 6.0f,
+             cx + counterHalfWidth - 14.0f, counterY + 6.0f, 1.5f,
+             {0.36f, 0.23f, 0.13f, 0.35f});
+    pushLine(cx - counterHalfWidth + 20.0f, counterY + 8.0f,
+             cx + counterHalfWidth - 20.0f, counterY + 20.0f, 1.2f,
+             {0.78f, 0.60f, 0.38f, 0.18f});
+
+    // Food trays.
+    pushDiamond(cx - 32.0f, counterY + 2.0f, 30.0f, 14.0f,
+                {0.22f, 0.14f, 0.09f, 1.0f});
+    pushDiamond(cx - 32.0f, counterY + 1.0f, 27.0f, 12.0f,
+                {0.72f, 0.68f, 0.58f, 1.0f});
+    pushCircle(cx - 38.0f, counterY - 1.0f, 5.0f, {0.86f, 0.58f, 0.22f, 1.0f}, 8);
+    pushCircle(cx - 27.0f, counterY + 2.0f, 4.0f, {0.62f, 0.32f, 0.16f, 1.0f}, 8);
+    pushCircle(cx - 22.0f, counterY - 2.0f, 3.0f, {0.35f, 0.55f, 0.24f, 1.0f}, 8);
+
+    pushDiamond(cx + 34.0f, counterY + 2.0f, 26.0f, 12.0f,
+                {0.22f, 0.14f, 0.09f, 1.0f});
+    pushDiamond(cx + 34.0f, counterY + 1.0f, 23.0f, 10.0f,
+                {0.72f, 0.68f, 0.58f, 1.0f});
+    pushCircle(cx + 27.0f, counterY, 4.0f, {0.80f, 0.74f, 0.62f, 1.0f}, 8);
+    pushCircle(cx + 40.0f, counterY + 2.0f, 4.5f, {0.70f, 0.38f, 0.16f, 1.0f}, 8);
+
+    // Steam, drawn before the roof so the roof naturally occludes it.
+    for (int i = 0; i < 3; ++i) {
+        const float t = std::fmod(
+            world.elapsed() * 0.6f + static_cast<float>(i) * 0.33f, 1.0f);
+        const float rise = t * 16.0f;
+        const float alpha = (1.0f - t) * 0.20f;
+        pushCircle(cx - 32.0f + static_cast<float>(i) * 32.0f,
+                   counterY - 8.0f - rise, 3.0f + rise * 0.10f,
+                   {0.95f, 0.92f, 0.86f, alpha}, 8);
+    }
+
+    // Roof.
+    pushDiamond(cx, roofY + 12.0f, roofHalfWidth, roofHalfHeight, redDark);
+    pushPoly4({cx - roofHalfWidth, roofY}, {cx, roofY + roofHalfHeight},
+              {cx, roofY + roofHalfHeight + 12.0f},
+              {cx - roofHalfWidth, roofY + 12.0f}, redDark);
+    pushPoly4({cx, roofY + roofHalfHeight}, {cx + roofHalfWidth, roofY},
+              {cx + roofHalfWidth, roofY + 12.0f},
+              {cx, roofY + roofHalfHeight + 12.0f}, red);
+    pushDiamond(cx, roofY, roofHalfWidth, roofHalfHeight, red);
+    pushLine(cx, roofY - roofHalfHeight + 4.0f, cx,
+             roofY + roofHalfHeight - 4.0f, 2.5f,
+             {0.78f, 0.30f, 0.22f, 0.65f});
+
+    for (int i = 0; i <= 6; ++i) {
+        const float t = static_cast<float>(i) / 6.0f;
+        pushCircle(cx - roofHalfWidth + t * roofHalfWidth,
+                   roofY + t * roofHalfHeight, 2.6f,
+                   {0.94f, 0.80f, 0.55f, 0.9f}, 6);
+        pushCircle(cx + t * roofHalfWidth,
+                   roofY + roofHalfHeight - t * roofHalfHeight, 2.6f,
+                   {0.94f, 0.80f, 0.55f, 0.9f}, 6);
+    }
+
+    // Red-and-cream awning fringe along the two front roof edges.
+    auto valance = [&](const glm::vec2& a, const glm::vec2& b) {
+        constexpr int kStripes = 12;
+        for (int i = 0; i < kStripes; ++i) {
+            const float t0 = static_cast<float>(i) / kStripes;
+            const float t1 = static_cast<float>(i + 1) / kStripes;
+            const glm::vec2 p0{a.x + (b.x - a.x) * t0,
+                               a.y + (b.y - a.y) * t0};
+            const glm::vec2 p1{a.x + (b.x - a.x) * t1,
+                               a.y + (b.y - a.y) * t1};
+            const glm::vec4 stripe =
+                (i & 1) != 0 ? glm::vec4{0.93f, 0.85f, 0.65f, 1.0f} : red;
+            pushPoly4(p0, p1, {p1.x, p1.y + 8.0f}, {p0.x, p0.y + 8.0f},
+                      stripe);
+        }
+    };
+    valance({cx - roofHalfWidth, roofY}, {cx, roofY + roofHalfHeight});
+    valance({cx, roofY + roofHalfHeight}, {cx + roofHalfWidth, roofY});
+
+    // Painted warung menu board on the front of the counter.
+    pushRect(cx - 64.0f, baseY - 52.0f, cx + 64.0f, baseY - 10.0f,
+             {0.30f, 0.08f, 0.07f, 1.0f});
+    pushRect(cx - 60.0f, baseY - 48.0f, cx + 60.0f, baseY - 14.0f,
+             {0.62f, 0.17f, 0.14f, 1.0f});
+    const glm::vec4 signCream{0.96f, 0.87f, 0.66f, 1.0f};
+    pushText(cx - textWidth("WARUNG", 2.0f) * 0.5f, baseY - 42.0f, 2.0f,
+             signCream, "WARUNG");
+    pushText(cx - textWidth("MIE AYAM 15K", 1.5f) * 0.5f, baseY - 25.0f,
+             1.5f, {0.98f, 0.92f, 0.76f, 1.0f}, "MIE AYAM 15K");
+}
+
+void Renderer::drawPlant(const World& world, const glm::vec2& foot, int variant) {
+    const float x = foot.x;
+    const float y = foot.y;
+    const glm::vec4 pot{0.62f, 0.30f, 0.18f, 1.0f};
+    const glm::vec4 potDark{0.45f, 0.20f, 0.12f, 1.0f};
+    const glm::vec4 potLight{0.72f, 0.38f, 0.22f, 1.0f};
+
+    pushPoly4({x - 13.0f, y - 22.0f}, {x + 13.0f, y - 22.0f},
+              {x + 9.0f, y}, {x - 9.0f, y}, pot);
+    pushRect(x - 14.0f, y - 25.0f, x + 14.0f, y - 20.0f, potDark);
+    pushRect(x - 12.0f, y - 24.0f, x + 12.0f, y - 21.0f, potLight);
+    pushDiamond(x, y - 24.0f, 11.0f, 4.0f, {0.24f, 0.16f, 0.10f, 1.0f});
+
+    const float sway =
+        std::sin(world.elapsed() * 1.4f + static_cast<float>(variant) * 1.7f) *
+        1.5f;
+    const glm::vec4 greens[3] = {
+        {0.24f, 0.48f, 0.24f, 1.0f},
+        {0.32f, 0.58f, 0.28f, 1.0f},
+        {0.18f, 0.38f, 0.20f, 1.0f},
+    };
+    const glm::vec4 stem{0.20f, 0.34f, 0.17f, 1.0f};
+
+    struct Leaf {
+        float dx;
+        float dy;
+        float radius;
+        int shade;
+    };
+    const Leaf leaves[7] = {
+        {-18.0f, -38.0f, 9.0f, 0}, {-7.0f, -52.0f, 10.0f, 1},
+        {8.0f, -49.0f, 9.0f, 2},   {19.0f, -35.0f, 8.0f, 1},
+        {-13.0f, -27.0f, 7.0f, 2}, {13.0f, -27.0f, 7.0f, 0},
+        {0.0f, -39.0f, 6.0f, 1},
+    };
+
+    for (const Leaf& leaf : leaves) {
+        const float lx = x + leaf.dx + sway;
+        const float ly = y + leaf.dy;
+        pushLine(x, y - 24.0f, lx, ly, 2.0f, stem);
+    }
+    for (const Leaf& leaf : leaves) {
+        const float lx = x + leaf.dx + sway;
+        const float ly = y + leaf.dy;
+        const float half = leaf.radius;
+        pushPoly4({lx - half, ly}, {lx - half * 0.35f, ly - half * 0.65f},
+                  {lx + half, ly - half * 0.15f},
+                  {lx + half * 0.20f, ly + half * 0.45f},
+                  greens[leaf.shade]);
+        pushLine(lx - half * 0.55f, ly + half * 0.12f,
+                 lx + half * 0.55f, ly - half * 0.10f, 1.2f,
+                 {0.62f, 0.75f, 0.39f, 0.62f});
+    }
+}
+
+void Renderer::drawBarrel(const glm::vec2& foot) {
+    const float x = foot.x;
+    const float y = foot.y;
+    const glm::vec4 wood{0.46f, 0.30f, 0.17f, 1.0f};
+    const glm::vec4 woodLight{0.60f, 0.41f, 0.23f, 1.0f};
+    const glm::vec4 band{0.22f, 0.22f, 0.24f, 1.0f};
+
+    pushRect(x - 12.0f, y - 38.0f, x + 12.0f, y - 2.0f, wood);
+    pushCircle(x, y - 38.0f, 12.0f, woodLight, 10);
+    pushCircle(x, y - 38.0f, 9.0f, {0.30f, 0.19f, 0.11f, 1.0f}, 10);
+    pushRect(x - 13.0f, y - 31.0f, x + 13.0f, y - 28.0f, band);
+    pushRect(x - 13.0f, y - 13.0f, x + 13.0f, y - 10.0f, band);
+    pushLine(x - 8.0f, y - 36.0f, x - 8.0f, y - 4.0f, 2.0f,
+             {0.68f, 0.48f, 0.28f, 0.45f});
+}
+
+void Renderer::drawCrate(const glm::vec2& foot, int variant) {
+    const float x = foot.x;
+    const float y = foot.y;
+    const glm::vec4 wood{0.52f, 0.36f, 0.21f, 1.0f};
+    const glm::vec4 dark{0.34f, 0.22f, 0.13f, 1.0f};
+    const glm::vec4 light{0.62f, 0.45f, 0.27f, 1.0f};
+
+    pushDiamond(x, y - 26.0f, 22.0f, 11.0f, light);
+    pushPoly4({x - 22.0f, y - 26.0f}, {x, y - 15.0f}, {x, y + 4.0f},
+              {x - 22.0f, y - 15.0f}, wood);
+    pushPoly4({x, y - 15.0f}, {x + 22.0f, y - 26.0f}, {x + 22.0f, y - 15.0f},
+              {x, y + 4.0f}, dark);
+    pushLine(x - 18.0f, y - 23.0f, x - 4.0f, y - 13.0f, 1.5f,
+             {0.32f, 0.20f, 0.12f, 0.8f});
+    pushLine(x + 4.0f, y - 13.0f, x + 18.0f, y - 23.0f, 1.5f,
+             {0.26f, 0.16f, 0.10f, 0.8f});
+    pushLine(x - 22.0f, y - 15.0f, x, y - 4.0f, 1.5f,
+             {0.30f, 0.18f, 0.11f, 0.7f});
+
+    if (variant == 1) {
+        drawCrate({x, y - 24.0f}, 0);
+    }
+}
+
+void Renderer::drawWorldLabels(const World& world) {
+    const Character& player = world.characters().front();
+    const ScreenPoint playerFoot =
+        tileToScreen(player.position.x, player.position.y);
+    const float playerHead = playerFoot.y - 96.0f;
+
+    const glm::vec4 labelFill{0.16f, 0.11f, 0.08f, 0.95f};
+    const glm::vec4 labelBorder{0.72f, 0.52f, 0.26f, 0.9f};
+    const glm::vec4 cream{0.96f, 0.89f, 0.72f, 1.0f};
+
+    {
+        const float width = textWidth("KAMU", 2.0f) + 22.0f;
+        const float x = playerFoot.x - width * 0.5f;
+        const float y = playerHead - 30.0f;
+        pushRect(x - 2.0f, y - 2.0f, x + width + 2.0f, y + 24.0f,
+                 {0.06f, 0.045f, 0.035f, 0.85f});
+        pushRect(x, y, x + width, y + 22.0f, labelBorder);
+        pushRect(x + 2.0f, y + 2.0f, x + width - 2.0f, y + 20.0f, labelFill);
+        pushText(x + 11.0f, y + 4.0f, 2.0f, cream, "KAMU");
+        pushDiamond(playerFoot.x, y + 27.0f, 6.0f, 4.0f, labelBorder);
+        pushDiamond(playerFoot.x, y + 26.0f, 4.0f, 3.0f, labelFill);
+    }
+
+    const int tableIndex = world.hoveredTable();
+    if (tableIndex >= 0) {
+        const Table& table = world.tables()[static_cast<std::size_t>(tableIndex)];
+        const ScreenPoint foot = tileToScreen(table.position.x, table.position.y);
+        const std::string title = "MEJA " + std::to_string(tableIndex + 1);
+        const float width =
+            std::max(textWidth(title, 2.0f), textWidth("KOSONG", 2.0f)) + 22.0f;
+        const float x = std::clamp(foot.x - width * 0.5f, 12.0f,
+                                   kVirtualWidth - width - 12.0f);
+        const float y = foot.y - 126.0f;
+
+        pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 47.0f,
+                 {0.06f, 0.045f, 0.035f, 0.85f});
+        pushPanel(x, y, x + width, y + 44.0f, labelFill, labelBorder);
+        pushText(x + 11.0f, y + 6.0f, 2.0f, cream, title);
+        pushText(x + 11.0f, y + 26.0f, 2.0f, {0.95f, 0.72f, 0.33f, 1.0f},
+                 "KOSONG");
+        pushDiamond(foot.x, y + 48.0f, 6.0f, 4.0f, labelBorder);
+        pushDiamond(foot.x, y + 47.0f, 4.0f, 3.0f, labelFill);
+    }
+}
+
+void Renderer::drawHud(const World& world) {
+    const glm::vec4 cream{0.96f, 0.89f, 0.72f, 1.0f};
+    const glm::vec4 gold{0.98f, 0.72f, 0.36f, 1.0f};
+    const glm::vec4 muted{0.62f, 0.72f, 0.79f, 1.0f};
+    const glm::vec4 panelFill{0.055f, 0.095f, 0.15f, 0.97f};
+    const glm::vec4 panelBorder{0.28f, 0.48f, 0.59f, 1.0f};
+
+    // Vignette keeps the eye on the floor and gives the HUD contrast.
+    pushGradientRect(0.0f, 0.0f, kVirtualWidth, 110.0f,
+                     {0.0f, 0.0f, 0.0f, 0.50f}, {0.0f, 0.0f, 0.0f, 0.50f},
+                     {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f});
+    pushGradientRect(0.0f, 610.0f, kVirtualWidth, kVirtualHeight,
+                     {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},
+                     {0.0f, 0.0f, 0.0f, 0.55f}, {0.0f, 0.0f, 0.0f, 0.55f});
+    pushGradientRect(0.0f, 0.0f, 110.0f, kVirtualHeight,
+                     {0.0f, 0.0f, 0.0f, 0.35f}, {0.0f, 0.0f, 0.0f, 0.0f},
+                     {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.35f});
+    pushGradientRect(1170.0f, 0.0f, kVirtualWidth, kVirtualHeight,
+                     {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.35f},
+                     {0.0f, 0.0f, 0.0f, 0.35f}, {0.0f, 0.0f, 0.0f, 0.0f});
+
+    const float elapsed = world.elapsed();
+    if (elapsed < 9.0f) {
+        const float alpha = elapsed < 6.0f ? 1.0f : 1.0f - (elapsed - 6.0f) / 3.0f;
+        const std::string text = "SELAMAT DATANG DI WARUNG JAVA";
+        const float width = textWidth(text, 2.0f) + 40.0f;
+        const float x = (kVirtualWidth - width) * 0.5f;
+        const float y = 550.0f;
+        pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 37.0f,
+                 {0.06f, 0.045f, 0.035f, 0.75f * alpha});
+        pushRect(x, y, x + width, y + 34.0f,
+                 {0.16f, 0.11f, 0.08f, 0.88f * alpha});
+        pushLine(x + 10.0f, y + 3.0f, x + width - 10.0f, y + 3.0f, 2.0f,
+                 {gold.r, gold.g, gold.b, 0.65f * alpha});
+        pushText(x + 20.0f, y + 10.0f, 2.0f,
+                 {cream.r, cream.g, cream.b, alpha}, text);
+    }
+
+    // Hanging wooden sign.
+    pushLine(62.0f, 0.0f, 54.0f, 26.0f, 3.0f, {0.30f, 0.20f, 0.12f, 1.0f});
+    pushLine(306.0f, 0.0f, 314.0f, 26.0f, 3.0f, {0.30f, 0.20f, 0.12f, 1.0f});
+    pushPanel(24.0f, 24.0f, 344.0f, 122.0f, panelFill, panelBorder);
+    pushRect(30.0f, 102.0f, 338.0f, 116.0f, {0.55f, 0.14f, 0.12f, 1.0f});
+    pushText(42.0f, 36.0f, 4.0f, cream, "WARVA");
+    pushText(44.0f, 84.0f, 2.0f, gold, "WARUNG JAVA");
+    pushDiamond(316.0f, 46.0f, 5.0f, 5.0f, {0.78f, 0.22f, 0.18f, 1.0f});
+    pushDiamond(316.0f, 58.0f, 3.5f, 3.5f, {0.94f, 0.86f, 0.66f, 1.0f});
+
+    // Day / clock / cash panel.
+    pushPanel(920.0f, 24.0f, 1256.0f, 122.0f, panelFill, panelBorder);
+    pushLine(1032.0f, 36.0f, 1032.0f, 110.0f, 2.0f,
+             {panelBorder.r, panelBorder.g, panelBorder.b, 0.45f});
+    pushLine(1144.0f, 36.0f, 1144.0f, 110.0f, 2.0f,
+             {panelBorder.r, panelBorder.g, panelBorder.b, 0.45f});
+
+    const int totalMinutes = 7 * 60 + static_cast<int>(elapsed * 2.0f);
+    char clock[8];
+    std::snprintf(clock, sizeof(clock), "%02d:%02d", (totalMinutes / 60) % 24,
+                  totalMinutes % 60);
+
+    auto centered = [&](float centerX, float y, float scale,
+                        const glm::vec4& color, const std::string& text) {
+        pushText(centerX - textWidth(text, scale) * 0.5f, y, scale, color, text);
+    };
+    centered(976.0f, 36.0f, 2.0f, muted, "HARI");
+    centered(976.0f, 66.0f, 3.0f, cream, "1");
+    centered(1088.0f, 36.0f, 2.0f, muted, "WAKTU");
+    centered(1088.0f, 66.0f, 3.0f, cream, clock);
+    centered(1200.0f, 36.0f, 2.0f, muted, "KAS");
+    centered(1200.0f, 66.0f, 3.0f, cream, "RP 0");
+
+    // Controls.
+    pushPanel(24.0f, 606.0f, 560.0f, 696.0f, panelFill, panelBorder);
+    pushKeycap(40.0f, 616.0f, "WASD");
+    pushText(114.0f, 621.0f, 2.0f, cream, "JALAN");
+    pushKeycap(214.0f, 616.0f, "SHIFT");
+    pushText(296.0f, 621.0f, 2.0f, cream, "LARI");
+    pushKeycap(360.0f, 616.0f, "ESC");
+    pushText(420.0f, 621.0f, 2.0f, cream, "KELUAR");
+    pushKeycap(40.0f, 650.0f, "KLIK");
+    pushText(114.0f, 655.0f, 2.0f, cream, "MENUJU TITIK");
+    pushKeycap(300.0f, 650.0f, "F11");
+    pushText(358.0f, 655.0f, 2.0f, cream, "LAYAR PENUH");
 }
 
 void Renderer::pushQuad(float centerX, float bottomY, float width, float height,
@@ -318,6 +1555,40 @@ void Renderer::pushQuad(float centerX, float bottomY, float width, float height,
     vertices_.push_back({{left, bottom}, {uv0.x, uv1.y}, color});
 }
 
+void Renderer::pushQuadTL(float x, float y, float width, float height,
+                          const glm::vec4& color, const glm::vec2& uv0,
+                          const glm::vec2& uv1) {
+    const float right = x + width;
+    const float bottom = y + height;
+
+    vertices_.push_back({{x, y}, {uv0.x, uv0.y}, color});
+    vertices_.push_back({{right, y}, {uv1.x, uv0.y}, color});
+    vertices_.push_back({{right, bottom}, {uv1.x, uv1.y}, color});
+
+    vertices_.push_back({{x, y}, {uv0.x, uv0.y}, color});
+    vertices_.push_back({{right, bottom}, {uv1.x, uv1.y}, color});
+    vertices_.push_back({{x, bottom}, {uv0.x, uv1.y}, color});
+}
+
+void Renderer::pushRect(float x0, float y0, float x1, float y1,
+                        const glm::vec4& color) {
+    pushQuadTL(x0, y0, x1 - x0, y1 - y0, color, whiteUV_, whiteUV_);
+}
+
+void Renderer::pushGradientRect(float x0, float y0, float x1, float y1,
+                                const glm::vec4& topLeft,
+                                const glm::vec4& topRight,
+                                const glm::vec4& bottomRight,
+                                const glm::vec4& bottomLeft) {
+    vertices_.push_back({{x0, y0}, whiteUV_, topLeft});
+    vertices_.push_back({{x1, y0}, whiteUV_, topRight});
+    vertices_.push_back({{x1, y1}, whiteUV_, bottomRight});
+
+    vertices_.push_back({{x0, y0}, whiteUV_, topLeft});
+    vertices_.push_back({{x1, y1}, whiteUV_, bottomRight});
+    vertices_.push_back({{x0, y1}, whiteUV_, bottomLeft});
+}
+
 void Renderer::pushDiamond(float centerX, float centerY, float halfWidth,
                            float halfHeight, const glm::vec4& color) {
     const glm::vec2 uv = whiteUV_;
@@ -335,13 +1606,119 @@ void Renderer::pushDiamond(float centerX, float centerY, float halfWidth,
     vertices_.push_back({left, uv, color});
 }
 
-void Renderer::flush() {
+void Renderer::pushPoly4(const glm::vec2& a, const glm::vec2& b,
+                         const glm::vec2& c, const glm::vec2& d,
+                         const glm::vec4& color) {
+    const glm::vec2 uv = whiteUV_;
+    vertices_.push_back({a, uv, color});
+    vertices_.push_back({b, uv, color});
+    vertices_.push_back({c, uv, color});
+
+    vertices_.push_back({a, uv, color});
+    vertices_.push_back({c, uv, color});
+    vertices_.push_back({d, uv, color});
+}
+
+void Renderer::pushLine(float x0, float y0, float x1, float y1,
+                        float thickness, const glm::vec4& color) {
+    const glm::vec2 a{x0, y0};
+    const glm::vec2 b{x1, y1};
+    const glm::vec2 delta = b - a;
+    const float length = glm::length(delta);
+    if (length < 0.001f) return;
+
+    const glm::vec2 normal{-delta.y / length * thickness * 0.5f,
+                           delta.x / length * thickness * 0.5f};
+    pushPoly4(a + normal, b + normal, b - normal, a - normal, color);
+}
+
+void Renderer::pushCircle(float centerX, float centerY, float radius,
+                          const glm::vec4& color, int segments) {
+    if (segments < 3) segments = 3;
+    const glm::vec2 uv = whiteUV_;
+    const glm::vec2 center{centerX, centerY};
+
+    for (int i = 0; i < segments; ++i) {
+        const float angle0 =
+            (static_cast<float>(i) / static_cast<float>(segments)) * 2.0f * kPi;
+        const float angle1 =
+            (static_cast<float>(i + 1) / static_cast<float>(segments)) * 2.0f *
+            kPi;
+        const glm::vec2 p0{centerX + std::cos(angle0) * radius,
+                           centerY + std::sin(angle0) * radius};
+        const glm::vec2 p1{centerX + std::cos(angle1) * radius,
+                           centerY + std::sin(angle1) * radius};
+
+        vertices_.push_back({center, uv, color});
+        vertices_.push_back({p0, uv, color});
+        vertices_.push_back({p1, uv, color});
+    }
+}
+
+void Renderer::pushPanel(float x0, float y0, float x1, float y1,
+                         const glm::vec4& fill, const glm::vec4& border) {
+    const glm::vec4 ink{0.035f, 0.055f, 0.10f, 0.96f};
+    pushRect(x0 - 4.0f, y0 - 4.0f, x1 + 4.0f, y1 + 4.0f, ink);
+    pushRect(x0 - 1.0f, y0 - 1.0f, x1 + 1.0f, y1 + 1.0f, border);
+    pushRect(x0 + 2.0f, y0 + 2.0f, x1 - 2.0f, y1 - 2.0f, fill);
+    pushLine(x0 + 6.0f, y0 + 5.0f, x1 - 6.0f, y0 + 5.0f, 2.0f,
+             {0.94f, 0.84f, 0.64f, 0.16f});
+    // Corner notches give panels a crisp pixel-frame silhouette.
+    const glm::vec4 notch{0.98f, 0.75f, 0.39f, 0.82f};
+    pushRect(x0 + 7.0f, y0 + 7.0f, x0 + 13.0f, y0 + 9.0f, notch);
+    pushRect(x1 - 13.0f, y1 - 9.0f, x1 - 7.0f, y1 - 7.0f, notch);
+}
+
+void Renderer::pushText(float x, float y, float scale, const glm::vec4& color,
+                        const std::string& text, bool shadow) {
+    const float factor = std::max(1.0f, std::round(scale * 10.0f / 14.0f));
+    if (shadow) pushText(x+1,y+1,scale,{0,0,0,color.a*0.35f},text,false);
+    float penX=0, penY=0;
+    vertices_.swap(textVertices_);
+    for (unsigned char c : text) {
+        if (c<32 || c>126) c='?';
+        stbtt_aligned_quad q{};
+        stbtt_GetBakedQuad(fontGlyphs_,1024,1024,c-32,&penX,&penY,&q,1);
+        pushQuadTL(std::round(x)+q.x0*factor, std::round(y)+(q.y0+11)*factor,
+                   (q.x1-q.x0)*factor,(q.y1-q.y0)*factor,
+                   color,{q.s0,q.t0},{q.s1,q.t1});
+    }
+    vertices_.swap(textVertices_);
+}
+
+float Renderer::textWidth(const std::string& text, float scale) const {
+    float width=0;
+    for (unsigned char c : text) {
+        if (c<32 || c>126) c='?';
+        width += fontGlyphs_[c-32].xadvance;
+    }
+    return width*std::max(1.0f, std::round(scale*10.0f/14.0f));
+}
+
+void Renderer::pushKeycap(float x, float y, const std::string& label) {
+    const float width = textWidth(label, 2.0f) + 14.0f;
+    pushRect(x + 1.0f, y + 3.0f, x + width + 1.0f, y + 25.0f,
+             {0.10f, 0.07f, 0.05f, 0.6f});
+    pushRect(x, y, x + width, y + 22.0f, {0.92f, 0.84f, 0.68f, 1.0f});
+    pushRect(x, y + 19.0f, x + width, y + 22.0f,
+             {0.52f, 0.36f, 0.20f, 1.0f});
+    pushText(x + 7.0f, y + 4.0f, 2.0f, {0.16f, 0.11f, 0.08f, 1.0f}, label,
+             false);
+}
+
+void Renderer::flush(GLuint texture, bool pixelate) {
     if (vertices_.empty() || vao_ == 0) return;
 
     shader_.use();
-    glUniformMatrix4fv(projectionLocation_, 1, GL_FALSE, glm::value_ptr(projection_));
-    atlas_.bind(GL_TEXTURE0);
+    glUniformMatrix4fv(projectionLocation_, 1, GL_FALSE,
+                       glm::value_ptr(projection_));
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
     glUniform1i(textureLocation_, 0);
+    glUniform2f(pixelSizeLocation_,
+                static_cast<float>(kVirtualWidth) / static_cast<float>(kPixelBlock),
+                static_cast<float>(kVirtualHeight) / static_cast<float>(kPixelBlock));
+    glUniform1i(pixelateLocation_, pixelate ? 1 : 0);
 
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);

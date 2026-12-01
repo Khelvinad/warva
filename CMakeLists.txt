@@ -89,6 +89,7 @@ add_executable(warva
     src/Renderer.cpp
 )
 target_include_directories(warva PRIVATE src third_party)
+include(cmake/EmbedAssets.cmake)
 target_compile_definitions(warva PRIVATE GLFW_INCLUDE_NONE)
 target_link_libraries(warva PRIVATE glad ${WARVA_GLFW_TARGET} ${WARVA_GLM_TARGET})
 

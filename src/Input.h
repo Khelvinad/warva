@@ -24,6 +24,10 @@ public:
     // space, including letterbox offsets.
     ScreenPoint mouseVirtual() const;
 
+    // Screen-space movement axis from WASD/arrow keys: x right, y down.
+    ScreenPoint moveAxis() const { return moveAxis_; }
+    bool sprint() const { return sprint_; }
+
 private:
     GLFWwindow* window_ = nullptr;
     double mouseX_ = 0.0;
@@ -33,6 +37,8 @@ private:
     bool down_ = false;
     bool clicked_ = false;
     double pressTime_ = 0.0;
+    ScreenPoint moveAxis_{0.0f, 0.0f};
+    bool sprint_ = false;
 };
 
 } // namespace warva

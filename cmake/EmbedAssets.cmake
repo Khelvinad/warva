@@ -1,0 +1,11 @@
+# Generate C++ resources so a shipped executable needs no loose assets.
+function(warva_embed name input)
+    file(READ "${input}" bytes HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${bytes}")
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/${name}.cpp")
+    file(WRITE "${output}" "#include \"EmbeddedAssets.h\"\nnamespace warva::assets {\nextern const unsigned char ${name}[] = {${bytes}};\nextern const std::size_t ${name}Size = sizeof(${name});\n}\n")
+    target_sources(warva PRIVATE "${output}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
+endfunction()
+warva_embed(titleLoop "${CMAKE_CURRENT_SOURCE_DIR}/assets/title/start_screen_loop.gif")
+warva_embed(uiFont "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/GohuFont14-Regular.ttf")

@@ -19,6 +19,23 @@ void Input::beginFrame() {
         pressTime_ = glfwGetTime();
     }
     down_ = downNow;
+
+    float axisX = 0.0f;
+    float axisY = 0.0f;
+    const auto pressed = [this](int key) {
+        return glfwGetKey(window_, key) == GLFW_PRESS;
+    };
+    if (pressed(GLFW_KEY_A) || pressed(GLFW_KEY_LEFT)) axisX -= 1.0f;
+    if (pressed(GLFW_KEY_D) || pressed(GLFW_KEY_RIGHT)) axisX += 1.0f;
+    if (pressed(GLFW_KEY_W) || pressed(GLFW_KEY_UP)) axisY -= 1.0f;
+    if (pressed(GLFW_KEY_S) || pressed(GLFW_KEY_DOWN)) axisY += 1.0f;
+    if (axisX != 0.0f && axisY != 0.0f) {
+        constexpr float kDiagonal = 0.70710678f;
+        axisX *= kDiagonal;
+        axisY *= kDiagonal;
+    }
+    moveAxis_ = {axisX, axisY};
+    sprint_ = pressed(GLFW_KEY_LEFT_SHIFT) || pressed(GLFW_KEY_RIGHT_SHIFT);
 }
 
 void Input::endFrame() {

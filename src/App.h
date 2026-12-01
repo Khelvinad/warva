@@ -21,11 +21,17 @@ public:
 private:
     void shutdown();
     void updateTitle(double fps);
+    void toggleFullscreen();
 
     GLFWwindow* window_ = nullptr;
     Input input_;
     World world_;
     Renderer renderer_;
+    bool fullscreen_ = false;
+    bool f11Down_ = false;
+    bool escapeDown_ = false;
+    bool animatedBackground_ = true;
+    int menuPage_ = 1; // 1: title, 2: credits, 0: gameplay
 };
 
 } // namespace warva

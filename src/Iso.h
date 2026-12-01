@@ -14,7 +14,7 @@ constexpr float kTileHeight = 32.0f;
 
 // Screen-space anchor of tile (0, 0), in virtual pixels.
 constexpr float kOriginX = 640.0f;
-constexpr float kOriginY = 110.0f;
+constexpr float kOriginY = 155.0f;
 
 struct ScreenPoint {
     float x = 0.0f;
