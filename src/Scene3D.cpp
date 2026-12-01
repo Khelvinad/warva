@@ -331,7 +331,17 @@ void addCharacter(Mesh& mesh, const World& world, const Character& character) {
         addRotatedBox(mesh, base, local, half, yaw, color, 1.0f, emissive);
     };
 
-    if (seated) {
+    if (character.inVehicle()) {
+        for (const float side : {-1.0f, 1.0f}) {
+            part({side * 0.18f, 0.68f, 0.02f}, {0.085f, 0.16f, 0.11f}, look.pants);
+            part({side * 0.21f, 0.50f, -0.05f}, {0.085f, 0.07f, 0.12f}, look.pants);
+            part({side * 0.19f, 1.02f, 0.30f}, {0.07f, 0.07f, 0.20f}, look.shirt);
+            part({side * 0.19f, 1.02f, 0.49f}, {0.065f, 0.06f, 0.065f}, look.skin);
+        }
+        part({0.0f, 1.06f, 0.12f}, {0.19f, 0.25f, 0.14f}, look.shirt);
+        part({0.0f, 1.47f, 0.17f}, {0.17f, 0.16f, 0.16f}, look.accent);
+        part({0.0f, 1.47f, 0.32f}, {0.15f, 0.065f, 0.025f}, {0.15f, 0.19f, 0.21f});
+    } else if (seated) {
         part({-0.13f, 0.50f, 0.24f}, {0.085f, 0.09f, 0.26f}, look.pants);
         part({0.13f, 0.50f, 0.24f}, {0.085f, 0.09f, 0.26f}, look.pants);
         part({-0.13f, 0.40f, 0.50f}, {0.09f, 0.05f, 0.08f},
@@ -539,7 +549,7 @@ void addParkingBay(Mesh& mesh, float cx, float cz) {
            1.0f, -1.0f);
 }
 
-void addParkedCar(Mesh& mesh, const glm::vec3& base) {
+void addCar(Mesh& mesh, const glm::vec3& base) {
     addBox(mesh, {base.x, base.y + 0.42f, base.z}, {0.48f, 0.26f, 0.92f},
            {0.28f, 0.36f, 0.44f});
     addBox(mesh, {base.x, base.y + 0.78f, base.z - 0.12f},
@@ -556,6 +566,20 @@ void addParkedCar(Mesh& mesh, const glm::vec3& base) {
            {0.30f, 0.08f, 0.02f}, kWarmGlow, 1.0f, 0.8f);
     addBox(mesh, {base.x, base.y + 0.44f, base.z - 0.93f},
            {0.26f, 0.07f, 0.02f}, {0.62f, 0.18f, 0.14f}, 1.0f, 0.4f);
+}
+
+void addVehicle(Mesh& mesh, const Vehicle& vehicle) {
+    const std::size_t first = mesh.vertices.size();
+    const glm::vec3 base = tileToWorld(vehicle.position, 0.065f);
+    // The motorcycle mesh faces -Z, the car mesh faces +Z.
+    const float yaw = vehicle.heading + (vehicle.car ? 0.0f : kTau * 0.5f);
+    if (vehicle.car) addCar(mesh, glm::vec3{0.0f});
+    else addMotorcycle(mesh, glm::vec3{0.0f});
+    for (std::size_t i = first; i < mesh.vertices.size(); ++i) {
+        auto& vertex = mesh.vertices[i];
+        vertex.position = base + rotateY(vertex.position, yaw);
+        vertex.normal = rotateY(vertex.normal, yaw);
+    }
 }
 
 void addParkingBooth(Mesh& mesh, float x, float z) {
@@ -590,19 +614,17 @@ void addParkingLot(Mesh& mesh) {
            {0.26f, 0.22f, 0.16f});
     addBox(mesh, {4.9f, 0.04f, -4.3f}, {2.40f, 0.025f, 2.50f},
            {0.15f, 0.16f, 0.17f});
-    for (float cx : {3.25f, 4.85f, 6.45f}) addParkingBay(mesh, cx, -4.6f);
-    addMotorcycle(mesh, {3.25f, 0.065f, -4.6f});
-    addParkedCar(mesh, {4.85f, 0.065f, -4.6f});
-    addConeY(mesh, {6.45f, 0.065f, -4.6f}, 0.22f, 0.46f, 8,
+    for (const glm::vec2& bay : kParkingBays)
+        addParkingBay(mesh, bay.x - kGridCenter, bay.y - kGridCenter);
+    addConeY(mesh, {7.0f, 0.065f, -3.55f}, 0.22f, 0.46f, 8,
              {0.92f, 0.44f, 0.18f});
-    addConeY(mesh, {6.45f, 0.525f, -4.6f}, 0.15f, 0.02f, 8, kPaint);
+    addConeY(mesh, {7.0f, 0.525f, -3.55f}, 0.15f, 0.02f, 8, kPaint);
     addParkingBooth(mesh, 2.55f, -1.55f);
     addParkingSign(mesh, 6.85f, -1.60f);
 }
 
 void addParkingAttendant(Mesh& mesh, const World& world) {
     const glm::vec3 base = tileToWorld(world.parkingAttendant(), 0.02f);
-    const float wave = std::sin(world.elapsed() * 5.0f) * 0.35f;
     const glm::vec3 trousers{0.16f, 0.21f, 0.30f};
     const glm::vec3 vest{0.94f, 0.47f, 0.12f};
     const glm::vec3 skin{0.79f, 0.57f, 0.39f};
@@ -622,8 +644,17 @@ void addParkingAttendant(Mesh& mesh, const World& world) {
 
     addRotatedBox(mesh, {base.x - 0.36f, base.y + 1.10f, base.z},
                   {0.0f, -0.26f, 0.0f}, {0.08f, 0.28f, 0.08f}, -0.12f, skin);
-    addRotatedBox(mesh, {base.x + 0.36f, base.y + 1.10f, base.z},
-                  {0.0f, -0.26f, 0.0f}, {0.08f, 0.28f, 0.08f}, wave, skin);
+    if (world.parkingDialogTimer() > 0.0f) {
+        const float wave = std::sin(world.elapsed() * 10.0f) * 0.07f;
+        const glm::vec3 shoulder = base + glm::vec3{0.33f, 1.10f, 0.0f};
+        const glm::vec3 elbow = base + glm::vec3{0.55f, 0.98f, 0.10f};
+        const glm::vec3 hand = base + glm::vec3{0.58f + wave, 1.39f, 0.20f};
+        addSegment(mesh, shoulder, elbow, 0.08f, skin);
+        addSegment(mesh, elbow, hand, 0.065f, skin);
+        addBox(mesh, hand, {0.08f, 0.09f, 0.055f}, skin);
+    } else {
+        addBox(mesh, base + glm::vec3{0.36f, 0.84f, 0.0f}, {0.08f, 0.28f, 0.08f}, skin);
+    }
 
     addSphere(mesh, {base.x, base.y + 1.52f, base.z}, 0.22f, 8, 5, skin);
     addCylinderY(mesh, {base.x, base.y + 1.66f, base.z}, 0.10f, 0.24f, 9,
@@ -854,17 +885,30 @@ void Scene3D::buildEnvironment() {
            {0.32f, 0.27f, 0.19f});
     addBox(staticMesh_, {-7.10f, 0.02f, 0.0f}, {0.10f, 0.10f, 7.15f},
            {0.32f, 0.27f, 0.19f});
-    addBox(staticMesh_, {7.10f, 0.02f, 0.0f}, {0.10f, 0.10f, 7.15f},
-           {0.32f, 0.27f, 0.19f});
+    const float drivewayZ = kParkingDrivewayZ - kGridCenter;
+    const float roadX = kParkingSideRoadX - kGridCenter;
+    const float streetZ = kStreetZ - kGridCenter;
+    const float gateBack = drivewayZ - 1.15f;
+    const float gateFront = drivewayZ + 1.15f;
+    for (const glm::vec2 span : {glm::vec2{-7.15f, gateBack}, glm::vec2{gateFront, 7.15f}}) {
+        addBox(staticMesh_, {7.10f, 0.02f, (span.x + span.y) * 0.5f},
+               {0.10f, 0.10f, (span.y - span.x) * 0.5f}, {0.32f, 0.27f, 0.19f});
+    }
 
-    // Parking lot at the back-right of the yard: bays, vehicles and a booth.
+    // The side road meets the street and runs through the parking gate.
+    const glm::vec3 asphalt{0.15f, 0.16f, 0.17f};
+    addBox(staticMesh_, {roadX, -0.018f, (drivewayZ + streetZ) * 0.5f},
+           {1.12f, 0.035f, (streetZ - drivewayZ) * 0.5f + 1.12f}, asphalt);
+    const float driveStart = kParkingBays.front().x - kGridCenter - 0.55f;
+    addBox(staticMesh_, {(driveStart + roadX) * 0.5f, 0.018f, drivewayZ},
+           {(roadX - driveStart) * 0.5f, 0.044f, 1.10f}, asphalt);
     addParkingLot(staticMesh_);
 
     // Street in front of the courtyard.
-    addBox(staticMesh_, {0.0f, -0.04f, 8.6f}, {26.0f, 0.05f, 1.7f},
+    addBox(staticMesh_, {0.0f, -0.04f, streetZ}, {26.0f, 0.05f, 1.7f},
            {0.13f, 0.13f, 0.15f});
     for (float x = -10.0f; x <= 10.0f; x += 2.0f) {
-        addBox(staticMesh_, {x, 0.02f, 8.6f}, {0.55f, 0.012f, 0.06f},
+        addBox(staticMesh_, {x, 0.02f, streetZ}, {0.55f, 0.012f, 0.06f},
                {0.78f, 0.72f, 0.52f});
     }
 
@@ -928,14 +972,14 @@ void Scene3D::buildEnvironment() {
 
     // Low bamboo fences on the side edges.
     addFence(staticMesh_, -7.55f, -7.0f, 6.6f);
-    addFence(staticMesh_, 7.55f, -7.0f, 6.2f);
-    addFence(staticMesh_, 7.55f, -7.0f, -7.0f);
+    addFence(staticMesh_, 7.62f, -7.0f, gateBack);
+    addFence(staticMesh_, 7.62f, gateFront, 6.2f);
 
     // Trees and the distant ridge.
     addTree(staticMesh_, -8.6f, 4.4f, 1.05f);
     addTree(staticMesh_, 8.8f, -6.2f, 1.15f);
     addTree(staticMesh_, -8.2f, -1.4f, 0.85f);
-    addTree(staticMesh_, 9.4f, 4.6f, 0.8f);
+    addTree(staticMesh_, 11.8f, 4.6f, 0.8f);
     addTree(staticMesh_, -3.0f, 10.6f, 0.9f);
     addConeY(staticMesh_, {-18.0f, -0.4f, -28.0f}, 13.0f, 10.0f, 9,
              {0.12f, 0.17f, 0.19f});
@@ -978,8 +1022,19 @@ void Scene3D::buildDynamic(const World& world) {
         }
     }
 
+    for (const Vehicle& vehicle : world.vehicles()) addVehicle(dynamicMesh_, vehicle);
+
     for (const Character& character : world.characters()) {
-        if (!character.player) addCharacter(dynamicMesh_, world, character);
+        if (character.player) continue;
+        if (character.inVehicle()) {
+            const auto& vehicles = world.vehicles();
+            const auto vehicle = std::find_if(vehicles.begin(), vehicles.end(),
+                                              [&](const Vehicle& candidate) {
+                                                  return candidate.id == character.vehicleId;
+                                              });
+            if (vehicle != vehicles.end() && vehicle->car) continue;
+        }
+        addCharacter(dynamicMesh_, world, character);
     }
 
     addParkingAttendant(dynamicMesh_, world);
@@ -990,8 +1045,13 @@ void Scene3D::buildDecals(const World& world) {
     const glm::vec3 shadow{0.05f, 0.04f, 0.03f};
 
     for (const Character& character : world.characters()) {
+        if (character.inVehicle()) continue;
         const glm::vec3 base = tileToWorld(character.position, 0.024f);
         addDiscY(decalMesh_, base, 0.34f, 12, shadow, 0.34f, -1.0f);
+    }
+    for (const Vehicle& vehicle : world.vehicles()) {
+        addDiscY(decalMesh_, tileToWorld(vehicle.position, 0.069f),
+                 vehicle.car ? 0.82f : 0.54f, 12, shadow, 0.32f, -1.0f);
     }
     for (const Table& table : world.tables()) {
         const glm::vec3 base = tileToWorld(table.position, 0.023f);

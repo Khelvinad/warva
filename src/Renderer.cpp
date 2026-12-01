@@ -66,6 +66,15 @@ constexpr int kSceneHeight = 720;
 constexpr int kPixelBlock = 2;
 constexpr float kPi = 3.14159265f;
 
+std::string formatRupiah(int amount) {
+    std::string digits = std::to_string(amount);
+    for (std::size_t split = digits.size(); split > 3;) {
+        split -= 3;
+        digits.insert(split, 1, '.');
+    }
+    return "Rp" + digits;
+}
+
 struct RGB {
     unsigned char r = 255;
     unsigned char g = 255;
@@ -1687,7 +1696,7 @@ void Renderer::drawWorldLabels(const World& world) {
             pushText(tx + 7.0f, ty + 3.0f, 1.4f, cream, tag);
 
             if (world.parkingDialogTimer() > 0.0f) {
-                const std::string line = "MAS 2 RIBU MAS";
+                const std::string line = "MAS, 2 RIBU MAS";
                 const float width = textWidth(line, 1.7f) + 24.0f;
                 const float x = std::clamp(head.x + 18.0f - width * 0.5f, 8.0f,
                                            kVirtualWidth - width - 8.0f);
@@ -1706,7 +1715,8 @@ void Renderer::drawWorldLabels(const World& world) {
 
     for (std::size_t i = 1; i < actors.size(); ++i) {
         const Character& c = actors[i];
-        if (c.state == CustomerState::Leaving) continue;
+        if (c.state != CustomerState::Seated && c.state != CustomerState::OrderReady)
+            continue;
 
         const float headHeight = (c.state == CustomerState::Seated ||
                                   c.state == CustomerState::OrderReady)
@@ -1788,8 +1798,13 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
         static_cast<float>(world.coins()) /
             std::max(1, world.coinTarget()), 0.0f, 1.0f);
     pushRect(40.0f, 96.0f, 40.0f + 348.0f * coinRatio, 104.0f, gold);
-    pushDiamond(374.0f, 40.0f, 12.0f, 12.0f, {0.55f, 0.37f, 0.12f, 1.0f});
-    pushDiamond(374.0f, 40.0f, 8.0f, 8.0f, gold);
+    pushDiamond(178.0f, 40.0f, 12.0f, 12.0f, {0.55f, 0.37f, 0.12f, 1.0f});
+    pushDiamond(178.0f, 40.0f, 8.0f, 8.0f, gold);
+    const glm::vec4 green{0.45f, 0.76f, 0.57f, 1.0f};
+    pushLine(205, 33, 205, 83, 2, {panelBorder.r, panelBorder.g, panelBorder.b, 0.45f});
+    pushText(222, 30, 1.8f, muted, "PENDAPATAN PARKIR");
+    const std::string parkingIncome = formatRupiah(world.parkingIncome());
+    pushText(222, 54, 3.1f, green, parkingIncome);
 
     // --- Time / reputation / customers --------------------------------------
     pushPanel(440.0f, 20.0f, 840.0f, 112.0f, panelFill, panelBorder);
@@ -1821,7 +1836,6 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
                  std::to_string(world.lostCustomers()));
 
     // Player profile
-    const glm::vec4 green{0.45f, 0.76f, 0.57f, 1.0f};
     pushPanel(876, 20, 1256, 112, panelFill, panelBorder);
     pushPanel(894, 34, 944, 84, {0.10f, 0.20f, 0.17f, 1}, green);
     const std::string initial = profile.name.substr(0, 1);
@@ -1840,10 +1854,11 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
 
     // --- Intro banner -------------------------------------------------------
     const float elapsed = world.elapsed();
-    if (elapsed < 9.0f && world.result() == ShiftResult::Playing) {
-        const float alpha =
-            elapsed < 6.0f ? 1.0f : 1.0f - (elapsed - 6.0f) / 3.0f;
-        const std::string text = "KLIK PELANGGAN SAAT PESANAN SIAP";
+    if ((elapsed < 9.0f || world.closing()) && world.result() == ShiftResult::Playing) {
+        const float alpha = world.closing() || elapsed < 6.0f
+                                ? 1.0f : 1.0f - (elapsed - 6.0f) / 3.0f;
+        const std::string text = world.closing() ? "WARUNG TUTUP - PELANGGAN SEDANG PULANG"
+                                                : "KLIK PELANGGAN SAAT PESANAN SIAP";
         const float width = textWidth(text, 2.0f) + 44.0f;
         const float x = (kVirtualWidth - width) * 0.5f;
         const float y = 596.0f;
@@ -1910,6 +1925,7 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
                  "DILAYANI " + std::to_string(world.served()));
         pushText(390.0f, 404.0f, 2.2f, cream,
                  "HILANG " + std::to_string(world.lostCustomers()));
+        pushText(390.0f, 428.0f, 2.0f, green, "PARKIR " + parkingIncome);
         pushText(700.0f, 344.0f, 2.2f, muted, "REPUTASI");
         for (int i = 0; i < world.maxReputation(); ++i) {
             const bool active = i < world.reputation();

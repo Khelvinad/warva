@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <random>
 #include <string>
 #include <vector>
@@ -15,6 +16,12 @@ class Input;
 
 constexpr int kGridSize = 14;
 constexpr float kGridCenter = static_cast<float>(kGridSize) * 0.5f;
+inline constexpr std::array<glm::vec2, 3> kParkingBays{{
+    {10.25f, 2.4f}, {11.85f, 2.4f}, {13.45f, 2.4f}
+}};
+constexpr float kParkingDrivewayZ = 4.55f;
+constexpr float kParkingSideRoadX = 16.3f;
+constexpr float kStreetZ = 15.6f;
 
 // Tile coordinates run from 0..kGridSize on both axes. World space centres the
 // board on the origin and uses metres, with Y pointing up.
@@ -29,13 +36,18 @@ enum class ShiftResult {
 };
 
 enum class CustomerState {
-    RidingIn,  // motorcycle drives in from the street; rider still on it
+    RidingIn,
+    Dismounting,
+    WalkingFromParking,
     WalkingIn,
     Seated,
     OrderReady,
     Eating,
-    Leaving,
-    Mounting,  // back at the parked bike, about to ride out
+    WalkingToAttendant,
+    PayingParking,
+    WalkingToParking,
+    WalkingToVehicle,
+    Mounting,
     RidingOut,
 };
 
@@ -52,33 +64,34 @@ struct Character {
     int color = 0; // palette pick for the 3D character
     int seat = -1; // table index, -1 when not seated
     CustomerState state = CustomerState::Seated;
-    bool leavingAngry = false;
     float patience = 0.0f;
     float cookLeft = 0.0f;
     float eatLeft = 0.0f;
     float walkPhase = 0.0f;
     float heading = 0.0f; // radians, 0 = +Z
 
-    // Leaving customers stop at the parking attendant before heading home.
-    bool parkingVisit = false;
+    int vehicleId = -1;
     float parkingWait = 0.0f;
 
-    // Their own motorcycle, used on the way in and on the way out.
-    int vehicleId = -1;
-    glm::vec2 vehicleSpot{0.0f};
-    float mountWait = 0.0f;
+    bool inVehicle() const {
+        return state == CustomerState::RidingIn || state == CustomerState::RidingOut ||
+               (state == CustomerState::Mounting && !moving);
+    }
 };
 
 enum class VehicleState {
     DrivingIn,
     Parked,
     DrivingOut,
+    Exited,
 };
 
 struct Vehicle {
     int id = 0;
+    int bay = 0;
+    bool car = false;
     glm::vec2 position{0.0f}; // tile coordinates
-    glm::vec2 target{0.0f};
+    int waypoint = 1;
     VehicleState state = VehicleState::DrivingIn;
     float heading = 0.0f; // radians, 0 = +Z
 };
@@ -155,9 +168,11 @@ public:
 
     // Simplified shift state used by the HUD.
     ShiftResult result() const { return result_; }
+    bool closing() const { return closingResult_ != ShiftResult::Playing; }
     float timeLeft() const { return timeLeft_; }
     float shiftLength() const { return shiftLength_; }
     int coins() const { return coins_; }
+    int parkingIncome() const { return parkingIncome_; }
     int coinTarget() const { return coinTarget_; }
     int reputation() const { return reputation_; }
     int maxReputation() const { return kMaxReputation; }
@@ -173,7 +188,7 @@ public:
     const std::string& toast() const { return toast_; }
     float toastTimer() const { return toastTimer_; }
 
-    // Parking attendant: customers say "MAS 2 RIBU MAS" here on their way out.
+    // The attendant collects a fee from each customer who finishes eating.
     const glm::vec2& parkingAttendant() const { return parkingAttendant_; }
     float parkingDialogTimer() const { return parkingDialogTimer_; }
 
@@ -184,6 +199,7 @@ public:
 private:
     static constexpr int kMaxReputation = 3;
     static constexpr int kOrderValue = 20;
+    static constexpr int kParkingFee = 2000;
 
     void handleServeClick(const glm::vec2& tilePoint);
     int customerAt(const glm::vec2& tilePoint, float radius) const;
@@ -191,10 +207,15 @@ private:
     const Character* findCharacter(int id) const;
     Vehicle* findVehicle(int id);
     int freeTable() const;
-    void spawnCustomer();
+    int freeParkingBay() const;
+    bool vehicleLaneBusy() const;
+    void spawnCustomer(int seat, int bay);
+    void updateVehicles(float dt);
+    void updateCustomer(Character& customer, Vehicle& vehicle, float dt);
     void startServe(const Character& customer);
     void finishServe();
-    void beginLeaving(Character& customer, bool angry);
+    void beginLeaving(Character& customer, const Vehicle& vehicle, bool payParking);
+    void beginClosing(ShiftResult result);
     bool moveCharacter(Character& character, float speed, float dt);
     bool staffReturning() const;
     void setToast(const std::string& message, float seconds = 2.2f);
@@ -219,10 +240,12 @@ private:
 
     // Shift state.
     ShiftResult result_ = ShiftResult::Playing;
+    ShiftResult closingResult_ = ShiftResult::Playing;
     float shiftLength_ = 90.0f;
     float timeLeft_ = 90.0f;
     int coinTarget_ = 100;
     int coins_ = 0;
+    int parkingIncome_ = 0;
     int reputation_ = kMaxReputation;
     int served_ = 0;
     int lostCustomers_ = 0;
@@ -231,12 +254,10 @@ private:
     int servingCustomer_ = -1;
     glm::vec2 servePoint_{0.0f};
     glm::vec2 staffHome_{3.2f, 3.4f};
-    glm::vec2 entrance_{13.2f, 12.8f};
     glm::vec2 parkingAttendant_{11.0f, 5.4f};
     float parkingDialogTimer_ = 0.0f;
     std::string toast_;
     float toastTimer_ = 0.0f;
-    float introTimer_ = 0.0f;
 
     std::mt19937 rng_{20240501u};
     int nextId_ = 0;

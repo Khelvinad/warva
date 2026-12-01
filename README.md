@@ -1,6 +1,6 @@
 # WARVA — Warung Java
 
-WARVA adalah game manajemen waktu desktop berlatar warung makan bernuansa Jawa. Pemain menjadi satu pelayan: pelanggan datang, duduk, memesan, lalu menunggu. Saat pesanan siap (bubble **PESANAN!**), klik pelanggan tersebut dan pelayan akan berjalan sendiri untuk mengantar pesanan. Setelah selesai makan, pelanggan mampir ke lahan parkir dan tukang parkirnya berkata **"Mas 2 ribu Mas"** sebelum pelanggan pulang.
+WARVA adalah game manajemen waktu desktop berlatar warung makan bernuansa Jawa. Pelanggan datang dari jalan dengan motor atau mobil, parkir, lalu berjalan ke meja untuk memesan. Saat muncul **PESANAN!**, klik pelanggan dan pelayan akan mengantar makanannya. Setelah makan, pelanggan membayar Rp2.000 ke tukang parkir, naik kendaraan semula, lalu berkendara kembali ke jalan.
 
 Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa game engine.
 
@@ -9,12 +9,12 @@ Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa ga
 - Adegan 3D satu sudut pandang (kamera perspektif, depth buffer, pencahayaan sederhana, langit senja prosedural).
 - Warung, meja, bangku, tanaman, drum, peti, dan lampu jalan sebagai geometri low-poly prosedural.
 - **Lahan parkir 3D** di halaman yang sama: tiga jalur parkir bertanda "P", motor, mobil, kerucut, pos jaga, dan papan PARKIR.
-- **Tukang parkir** berseragam rompi oranye; setiap pelanggan yang selesai dari warung berjalan keposnya dan ia berkata "Mas 2 ribu Mas" lewat bubble dialog.
+- **Tukang parkir** berseragam rompi oranye mengatakan **"Mas, 2 ribu Mas"** dan menerima pembayaran dari pelanggan yang selesai makan.
 - Satu shift 90 detik dengan target 100 koin.
-- Alur pelanggan: datang → duduk → memasak (3 detik) → pesanan siap → diklik pemain → pelayan berjalan → pesanan diantar (+20 koin) → makan → pulang.
+- Pesanan siap 3 detik setelah pelanggan duduk. Pesanan yang diantar memberi 20 koin.
 - Kesabaran pelanggan 16 detik; pelanggan yang pergi mengurangi 1 reputasi (maksimum 3).
-- Menang saat target koin tercapai; kalah saat waktu habis di bawah target atau reputasi habis.
-- HUD: koin/target, waktu, reputasi, jumlah dilayani/hilang, toast, dan layar hasil.
+- Target 100 koin menutup warung. Shift gagal jika waktu atau reputasi habis. Layar hasil muncul setelah semua kendaraan pelanggan keluar.
+- HUD dan layar hasil menampilkan pendapatan parkir dalam rupiah. Target shift dihitung dari koin pesanan.
 - Menu utama, layar kredit, pengaturan (layar penuh), F11, dan jeda otomatis saat jendela kehilangan fokus.
 - Adegan pembuka dengan Pak Darno atau Emak Sri sesuai pilihan karakter. Nama yang dimasukkan saat dialog dipakai pada profil di pojok kanan atas.
 - Profil disimpan lokal. Pesanan yang diantar memberi 20 EXP, shift yang berhasil memberi bonus 50 EXP, dan setiap 100 EXP menaikkan level.
