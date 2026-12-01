@@ -4,6 +4,9 @@
 #include <GLFW/glfw3.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <vector>
 #include <string>
 
 namespace {
@@ -67,6 +70,9 @@ int App::run() {
         return 1;
     }
 
+    // Opt-in render capture for checking the real OpenGL character-selection page.
+    const char* capturePath=std::getenv("WARVA_PREVIEW_CAPTURE");
+    if (capturePath && *capturePath) { menuPage_=4; animatedBackground_=false; }
     double lastTime = glfwGetTime();
     double accumulator = 0.0;
     double titleTimer = 0.0;
@@ -82,11 +88,8 @@ int App::run() {
         const bool creditsKey = glfwGetKey(window_, GLFW_KEY_C) == GLFW_PRESS;
         const bool helpKey = glfwGetKey(window_, GLFW_KEY_S) == GLFW_PRESS;
         if (escape && !escapeDown_) {
-            if (menuPage_ == 0 || menuPage_ == 2 || menuPage_ == 3) {
-                menuPage_ = 1;
-            } else {
-                glfwSetWindowShouldClose(window_, GLFW_TRUE);
-            }
+            if (menuPage_ == 2 || menuPage_ == 3 || menuPage_ == 4) menuPage_ = 1;
+            else glfwSetWindowShouldClose(window_, GLFW_TRUE);
         }
         escapeDown_ = escape;
         const bool f11Now = glfwGetKey(window_, GLFW_KEY_F11) == GLFW_PRESS;
@@ -128,17 +131,25 @@ int App::run() {
                 };
                 if (input_.consumeClick()) {
                     if (menuPage_==1) {
-                        if (inside(490,321,300,58)) startGame();
+                        if (inside(490,321,300,58)) menuPage_=4;
                         else if (inside(490,397,300,58)) menuPage_=3;
                         else if (inside(490,473,300,58)) menuPage_=2;
                         else if (inside(490,549,300,58))
                             glfwSetWindowShouldClose(window_,GLFW_TRUE);
+                    } else if (menuPage_==4) {
+                        if (inside(260,155,340,406)) world_.selectPlayer(0);
+                        else if (inside(680,155,340,406)) world_.selectPlayer(1);
+                        else if (inside(480,590,320,60)) menuPage_=0;
                     } else if (inside(530,633,220,48)) menuPage_=1;
                     else if (menuPage_==3 && inside(408,393,464,58)) toggleFullscreen();
                     else if (menuPage_==3 && inside(408,474,464,58))
                         animatedBackground_=!animatedBackground_;
                 }
-                if (menuPage_ == 1 && enter) startGame();
+                if (menuPage_ == 4) {
+                    if (glfwGetKey(window_,GLFW_KEY_LEFT)==GLFW_PRESS || glfwGetKey(window_,GLFW_KEY_A)==GLFW_PRESS) world_.selectPlayer(0);
+                    if (glfwGetKey(window_,GLFW_KEY_RIGHT)==GLFW_PRESS || glfwGetKey(window_,GLFW_KEY_D)==GLFW_PRESS) world_.selectPlayer(1);
+                    if (enter && !enterDown_) menuPage_=0;
+                } else if (menuPage_ == 1 && enter && !enterDown_) menuPage_ = 4;
                 if (menuPage_ == 1 && creditsKey) menuPage_ = 2;
                 if (menuPage_ == 1 && helpKey) menuPage_ = 3;
             }
@@ -152,6 +163,7 @@ int App::run() {
             // Pause the simulation when the window loses focus.
             accumulator = 0.0;
         }
+        enterDown_ = enter;
         input_.endFrame();
 
         int framebufferWidth = 0;
@@ -174,6 +186,17 @@ int App::run() {
             if (menuPage_!=1 && inside(530,633,220,48)) menuHover=6;
             renderer_.render(world_,framebufferWidth,framebufferHeight,menuPage_,
                              backgroundTime,menuHover,fullscreen_,animatedBackground_);
+        }
+        if (capturePath && *capturePath && frames>=4 && framebufferWidth>0 && framebufferHeight>0) {
+            std::vector<unsigned char> rgb(framebufferWidth*framebufferHeight*3);
+            glPixelStorei(GL_PACK_ALIGNMENT,1);
+            glReadPixels(0,0,framebufferWidth,framebufferHeight,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
+            std::ofstream capture(capturePath,std::ios::binary);
+            capture << "P6\n" << framebufferWidth << " " << framebufferHeight << "\n255\n";
+            for (int y=framebufferHeight-1;y>=0;--y)
+                capture.write(reinterpret_cast<const char*>(rgb.data()+y*framebufferWidth*3),framebufferWidth*3);
+            if (!capture) std::fprintf(stderr,"Could not write preview capture\n");
+            glfwSetWindowShouldClose(window_,GLFW_TRUE);
         }
         glfwSwapBuffers(window_);
 

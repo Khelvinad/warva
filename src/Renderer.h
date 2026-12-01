@@ -53,6 +53,9 @@ private:
     void drawEntities(const World& world);
     void drawWorldLabels(const World& world);
     void drawHud(const World& world);
+    void drawCharacterModel(int choice, float cx, float footY, float scale,
+                            float yaw, float time, bool walking);
+    void drawCharacterSelect(int selected, float time, bool animated);
     void drawTitlePage(int page, float time, int hovered, bool fullscreen,
                        bool animated);
 
@@ -94,6 +97,7 @@ private:
 
     Shader shader_;
     Texture atlas_;
+    Texture characterTexture_;
     Texture titleFrame_;
     unsigned char* titleFrames_ = nullptr;
     int* titleDelays_ = nullptr;

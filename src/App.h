@@ -31,8 +31,9 @@ private:
     bool f11Down_ = false;
     bool escapeDown_ = false;
     bool restartDown_ = false;
+    bool enterDown_ = false;
     bool animatedBackground_ = true;
-    int menuPage_ = 1; // 1: title, 2: credits, 0: gameplay
+    int menuPage_ = 1; // 0: gameplay, 1: title, 2: credits, 3: settings, 4: character select
 };
 
 } // namespace warva

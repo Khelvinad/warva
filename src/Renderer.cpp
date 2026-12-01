@@ -1,6 +1,7 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "Renderer.h"
 #include "EmbeddedAssets.h"
+#include "CharacterRaster.h"
 #include <stb/stb_image.h>
 
 #include "Iso.h"
@@ -270,6 +271,7 @@ void Renderer::shutdown() {
         glDeleteRenderbuffers(1, &sceneDepth_);
         sceneDepth_ = 0;
     }
+    characterTexture_.destroy();
     if (sceneFbo_ != 0) {
         glDeleteFramebuffers(1, &sceneFbo_);
         sceneFbo_ = 0;
@@ -490,8 +492,26 @@ void Renderer::render(const World& world, int framebufferWidth,
     vertices_.clear();
     // UI is composed after scene pixelation at the actual window resolution.
     if (menuPage == 0) {
+        for (const Character& character : world.characters()) {
+            if (!character.player) continue;
+            const glm::mat4 viewProjection =
+                world.camera().projection(world.aspect()) * world.camera().view();
+            const glm::vec4 clip =
+                viewProjection * glm::vec4(tileToWorld(character.position), 1.0f);
+            if (clip.w > 0.001f) {
+                const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                const float screenX = (ndc.x * 0.5f + 0.5f) * kVirtualWidth;
+                const float screenY = (1.0f - (ndc.y * 0.5f + 0.5f)) * kVirtualHeight;
+                drawCharacterModel(world.playerChoice(), screenX, screenY, 29.0f,
+                                   0.45f + character.heading, world.elapsed(),
+                                   character.moving);
+            }
+            break;
+        }
         drawWorldLabels(world);
         drawHud(world);
+    } else if (menuPage == 4) {
+        drawCharacterSelect(world.playerChoice(), uiTime, animated);
     } else {
         drawTitlePage(menuPage, uiTime, menuHover, fullscreen, animated);
     }
@@ -502,6 +522,50 @@ void Renderer::render(const World& world, int framebufferWidth,
     textVertices_.clear();
 }
 
+
+void Renderer::drawCharacterModel(int choice, float cx, float footY, float scale,
+                                  float yaw, float time, bool walking) {
+    constexpr int width=128,height=192;
+    const auto pixels=rasterCharacter(choice,width,height,yaw,time,walking);
+    flush(atlas_.id());
+    vertices_.clear(); // flush draws but does not consume the batch.
+    if (!characterTexture_.id()) {
+        std::string error;
+        if (!characterTexture_.createRGBA(width,height,pixels.data(),error)) return;
+    } else {
+        glBindTexture(GL_TEXTURE_2D,characterTexture_.id());
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    }
+    const float displayHeight=scale*2.65f;
+    const float displayWidth=displayHeight*width/height;
+    pushQuadTL(cx-displayWidth/2,footY-displayHeight+displayHeight*18/height,
+               displayWidth,displayHeight,{1,1,1,1},{0,0},{1,1});
+    flush(characterTexture_.id());
+    vertices_.clear(); // Never redraw the character quad with the sprite atlas.
+
+}
+
+void Renderer::drawCharacterSelect(int selected, float time, bool animated) {
+    const glm::vec4 cream{1,.95f,.78f,1};
+    pushRect(0,0,1280,720,{.025f,.10f,.09f,.78f});
+    auto label=[&](float cx,float y,float scale,const char* text) {
+        pushText(cx-textWidth(text,scale)/2,y,scale,cream,text,false);
+    };
+    label(640,40,4.2f,"PILIH KARAKTER");
+    label(640,100,2.0f,"Siapa yang jaga warung hari ini?");
+    for (int i=0;i<2;++i) {
+        const float x=260+i*420.0f;
+        pushRect(x-4,151,x+344,565,i==selected?glm::vec4{.91f,.65f,.30f,1}:glm::vec4{.24f,.45f,.37f,1});
+        pushRect(x,155,x+340,561,{.10f,.22f,.20f,1});
+        pushDiamond(x+170,475,90,17,{.04f,.10f,.09f,1});
+        drawCharacterModel(i,x+170,472,123,0.45f+(animated?std::sin(time*.6f)*.55f:0),time,false);
+        label(x+170,495,3.5f,i==0?"BAPAK":"EMAK");
+        label(x+170,535,1.8f,i==0?"Peci, kumis & sarung":"Jilbab, daster & apron");
+    }
+    pushRect(480,590,800,650,{.65f,.29f,.17f,1});
+    label(640,605,3.0f,"MULAI MAIN");
+    label(640,677,1.8f,"A/D atau panah: pilih    Enter: main    Esc: kembali");
+}
 
 void Renderer::drawTitlePage(int page, float time, int hovered, bool fullscreen,
                              bool animated) {
@@ -1080,6 +1144,11 @@ void Renderer::drawEntities(const World& world) {
 
         if (item.kind == Renderable::Kind::Character) {
             const Character& character = world.characters()[item.id];
+            if (character.player) {
+                drawCharacterModel(world.playerChoice(),foot.x,foot.y,39,
+                                   character.facing<0?-0.55f:0.55f,world.elapsed(),character.moving);
+                continue;
+            }
             const float bob =
                 character.moving
                     ? std::sin(world.elapsed() * 11.0f +

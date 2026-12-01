@@ -979,7 +979,7 @@ void Scene3D::buildDynamic(const World& world) {
     }
 
     for (const Character& character : world.characters()) {
-        addCharacter(dynamicMesh_, world, character);
+        if (!character.player) addCharacter(dynamicMesh_, world, character);
     }
 
     addParkingAttendant(dynamicMesh_, world);

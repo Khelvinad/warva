@@ -2,6 +2,10 @@
 
 **Versi:** 0.1 · **Referensi:** dua gambar yang dikirim pengguna pada 10 November 2026. Referensi digunakan untuk **gaya visual**, bukan identitas, kostum, pose, atau aset tokohnya.
 
+## Arah terbaru — karakter pilihan 3D pixel
+
+Permintaan terbaru menggantikan arahan sprite pemain di bawah: pemain awal adalah **Bapak** (peci hitam, kumis, tubuh gempal, kaus hijau, sarung batik, sandal) dan **Emak** (jilbab terakota, daster bunga hijau, apron krem, sandal). Gunakan mesh low-poly dengan blok warna pixel dan kamera ortografik. Menu pemilihan dan gameplay memakai mesh yang sama. Implementasi awal memakai warna vertex untuk motif pixel; GLB belum memiliki rig. Arahan lama di bawah disimpan sebagai konteks untuk potret dan NPC, bukan spesifikasi pemain terbaru.
+
 ## Prinsip utama
 
 Setiap tokoh WARVA punya dua representasi visual yang menunjukkan karakter yang sama:

@@ -124,3 +124,15 @@ ctest --test-dir build --output-on-failure
 | `src/Texture.*` | RGBA texture creation and PNG loading via `stb_image`. |
 | `src/Iso.h` | Virtual-screen helpers and isometric math (tests). |
 | `tests/test_iso.cpp` | Coordinate round-trip checks. |
+
+### Character-selection render capture
+
+To capture the actual OpenGL selection screen and exit automatically after the
+window has settled, run (requires a working desktop/OpenGL session):
+
+```sh
+WARVA_PREVIEW_CAPTURE=/tmp/warva-selection.ppm ./build/warva
+```
+
+The output is a PPM screenshot of the framebuffer, including letterboxing.
+This opt-in diagnostic does not change normal startup behavior.

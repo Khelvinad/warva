@@ -123,6 +123,8 @@ struct Renderable {
 class World {
 public:
     World();
+    int playerChoice() const { return playerChoice_; }
+    void selectPlayer(int choice) { playerChoice_ = choice == 1 ? 1 : 0; }
 
     // Starts a fresh 90 second shift. Called by the constructor and whenever
     // the player starts the game from the main menu.
@@ -201,6 +203,7 @@ private:
     Camera camera_;
     int gridWidth_ = kGridSize;
     int gridHeight_ = kGridSize;
+    int playerChoice_ = 0;
     float elapsed_ = 0.0f;
     std::vector<Character> characters_;
     std::vector<Table> tables_;
