@@ -83,6 +83,7 @@ add_executable(warva
     src/main.cpp
     src/App.cpp
     src/Input.cpp
+    src/PlayerProfile.cpp
     src/Shader.cpp
     src/Texture.cpp
     src/World.cpp

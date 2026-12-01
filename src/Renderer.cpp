@@ -58,6 +58,9 @@ void main() {
 
 constexpr int kAtlasWidth = 256;
 constexpr int kAtlasHeight = 128;
+constexpr int kFontAtlasSize = 512;
+constexpr float kFontBakeSize = 48.0f;
+constexpr float kFontScale = 10.0f / kFontBakeSize;
 constexpr int kSceneWidth = 1280;
 constexpr int kSceneHeight = 720;
 constexpr int kPixelBlock = 2;
@@ -272,6 +275,7 @@ void Renderer::shutdown() {
         sceneDepth_ = 0;
     }
     characterTexture_.destroy();
+    dialoguePortraits_.destroy();
     if (sceneFbo_ != 0) {
         glDeleteFramebuffers(1, &sceneFbo_);
         sceneFbo_ = 0;
@@ -297,7 +301,7 @@ void Renderer::shutdown() {
     titleFrameCount_ = 0;
     titleFrameIndex_ = -1;
     titleDurationMs_ = 0;
-    fontAtlas_.destroy();
+    uiFont_.atlas.destroy();
     shader_.destroy();
 }
 
@@ -390,18 +394,34 @@ bool Renderer::createUiAssets(std::string& error) {
     if (!titleFrame_.createRGBA(titleWidth_, titleHeight_, titleFrames_, error))
         return false;
     titleFrameIndex_ = 0;
-    std::vector<unsigned char> coverage(1024*1024);
-    if (stbtt_BakeFontBitmap(assets::uiFont,0,14,coverage.data(),1024,1024,
-                            32,95,fontGlyphs_)<=0) {
-        error="Embedded Gohu pixel font could not be baked"; return false;
+    int portraitWidth = 0;
+    int portraitHeight = 0;
+    unsigned char* portraits = stbi_load_from_memory(
+        assets::dialoguePortraits, static_cast<int>(assets::dialoguePortraitsSize),
+        &portraitWidth, &portraitHeight, &channels, 4);
+    if (!portraits) {
+        error = "Could not decode embedded dialogue portraits";
+        return false;
     }
-    std::vector<unsigned char> rgba(1024*1024*4,255);
-    for (std::size_t i=0;i<coverage.size();++i)
-        rgba[i*4+3]=coverage[i] >= 100 ? 255 : 0;
-    if (!fontAtlas_.createRGBA(1024,1024,rgba.data(),error)) return false;
-    fontAtlas_.bind();
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    const bool portraitsLoaded = dialoguePortraits_.createRGBA(
+        portraitWidth, portraitHeight, portraits, error);
+    stbi_image_free(portraits);
+    if (!portraitsLoaded) return false;
+
+    std::vector<unsigned char> coverage(kFontAtlasSize * kFontAtlasSize);
+    if (stbtt_BakeFontBitmap(assets::uiFont, 0, kFontBakeSize, coverage.data(),
+                           kFontAtlasSize, kFontAtlasSize, 32, 95, uiFont_.glyphs) <= 0) {
+        error = "Could not bake embedded Pixelify Sans font";
+        return false;
+    }
+    uiFont_.capHeight = -uiFont_.glyphs['H' - 32].yoff;
+    std::vector<unsigned char> rgba(coverage.size() * 4, 255);
+    for (std::size_t i = 0; i < coverage.size(); ++i)
+        rgba[i * 4 + 3] = coverage[i];
+    if (!uiFont_.atlas.createRGBA(kFontAtlasSize, kFontAtlasSize, rgba.data(), error)) return false;
+    uiFont_.atlas.bind();
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glBindTexture(GL_TEXTURE_2D,0);
     return true;
 }
@@ -454,14 +474,15 @@ bool Renderer::createSceneTarget(std::string& error) {
     return true;
 }
 
-void Renderer::render(const World& world, int framebufferWidth,
-                      int framebufferHeight, int menuPage, float uiTime,
+void Renderer::render(const World& world, const PlayerProfile& profile,
+                      const Introduction& introduction, int framebufferWidth,
+                      int framebufferHeight, Page page, float uiTime,
                       int menuHover, bool fullscreen, bool animated) {
     if (framebufferWidth <= 0 || framebufferHeight <= 0) return;
     beginFrame();
     vertices_.clear();
-    textVertices_.clear();
-    if (menuPage == 0) {
+    uiFont_.vertices.clear();
+    if (page == Page::Shift || page == Page::Introduction) {
         // The playable scene is a real perspective 3D render into the same
         // low-resolution target, so the pixel-art presentation is preserved.
         scene3d_.render(world, world.aspect());
@@ -491,7 +512,7 @@ void Renderer::render(const World& world, int framebufferWidth,
     presentFrame(framebufferWidth, framebufferHeight);
     vertices_.clear();
     // UI is composed after scene pixelation at the actual window resolution.
-    if (menuPage == 0) {
+    if (page == Page::Shift) {
         for (const Character& character : world.characters()) {
             if (!character.player) continue;
             const glm::mat4 viewProjection =
@@ -509,17 +530,15 @@ void Renderer::render(const World& world, int framebufferWidth,
             break;
         }
         drawWorldLabels(world);
-        drawHud(world);
-    } else if (menuPage == 4) {
+        drawHud(world, profile);
+    } else if (page == Page::Introduction) {
+        drawIntroduction(world.playerChoice(), introduction);
+    } else if (page == Page::CharacterSelect) {
         drawCharacterSelect(world.playerChoice(), uiTime, animated);
     } else {
-        drawTitlePage(menuPage, uiTime, menuHover, fullscreen, animated);
+        drawTitlePage(page, uiTime, menuHover, fullscreen, animated);
     }
-    flush(atlas_.id());
-    vertices_.swap(textVertices_);
-    flush(fontAtlas_.id());
-    vertices_.clear();
-    textVertices_.clear();
+    flushUi();
 }
 
 
@@ -563,11 +582,116 @@ void Renderer::drawCharacterSelect(int selected, float time, bool animated) {
         label(x+170,535,1.8f,i==0?"Peci, kumis & sarung":"Jilbab, daster & apron");
     }
     pushRect(480,590,800,650,{.65f,.29f,.17f,1});
-    label(640,605,3.0f,"MULAI MAIN");
-    label(640,677,1.8f,"A/D atau panah: pilih    Enter: main    Esc: kembali");
+    label(640,605,3.0f,"LANJUT");
+    label(640,677,1.8f,"A/D atau panah: pilih    Enter: lanjut    Esc: kembali");
 }
 
-void Renderer::drawTitlePage(int page, float time, int hovered, bool fullscreen,
+void Renderer::drawIntroduction(int choice, const Introduction& introduction) {
+    using Beat = Introduction::Beat;
+    const glm::vec4 ink{.17f, .11f, .09f, 1};
+    const glm::vec4 paper{.99f, .92f, .78f, 1};
+    const glm::vec4 amber{.90f, .58f, .29f, 1};
+    const glm::vec4 teal{.14f, .30f, .25f, 1};
+    const glm::vec4 muted{.41f, .30f, .22f, 1};
+    const glm::vec4 shadow{.08f, .06f, .05f, .75f};
+    const bool isEmak = choice == 1;
+    const bool askingName = introduction.beat == Beat::Name;
+    const std::string speaker = isEmak ? "Emak Sri" : "Pak Darno";
+
+    pushGradientRect(0, 0, kVirtualWidth, kVirtualHeight,
+                     {.08f, .14f, .12f, .26f}, {.08f, .14f, .12f, .19f},
+                     {.06f, .08f, .08f, .82f}, {.06f, .08f, .08f, .84f});
+    flush(atlas_.id());
+    vertices_.clear();
+
+    // Each half of the portrait sheet is a transparent 2D bust.
+    const float portraitU = isEmak ? .5f : 0.0f;
+    pushQuadTL(72, 47, 438, 438, {1,1,1,1},
+               {portraitU, 0}, {portraitU + .5f, 1});
+    flush(dialoguePortraits_.id());
+    vertices_.clear();
+
+    pushRect(825, 48, 1152, 111, shadow);
+    pushRect(825, 48, 829, 111, amber);
+    pushText(847, 57, 2.0f, amber, "WARVA");
+    pushText(847, 76, 3.0f, paper, "Sebelum warung buka");
+
+    pushRect(111, 479, 1175, 675, shadow);
+    pushRect(104, 473, 1168, 668, ink);
+    pushRect(109, 477, 1163, 664, amber);
+    pushRect(114, 482, 1158, 659, paper);
+    pushRect(132, 432, 430, 484, ink);
+    pushRect(136, 436, 426, 480, teal);
+    pushRect(136, 436, 426, 439, amber);
+    pushText(150, 445, 3.0f, paper, speaker, false);
+    pushText(309, 450, 1.7f, amber, "PEMILIK WARVA", false);
+
+    std::string firstLine;
+    std::string secondLine;
+    std::string button = "LANJUT";
+    switch (introduction.beat) {
+    case Beat::Welcome:
+        firstLine = "Monggo, masuk! Kenalin, aku " + speaker + ".";
+        secondLine = isEmak ? "Aku yang punya WARVA. Pas banget, nasinya baru matang."
+                            : "Aku yang punya WARVA. Dulu warung ini cuma punya satu meja.";
+        break;
+    case Beat::Name:
+        firstLine = "Kalau kamu, enaknya kupanggil siapa?";
+        secondLine = "Kutulis namamu di papan staf, ya.";
+        button = "PAKAI NAMA";
+        break;
+    case Beat::Assignment:
+        firstLine = "Senang kenal kamu, " + introduction.name + "!";
+        secondLine = "Bantu aku urus warung: awasi meja dan layani pelanggan.";
+        break;
+    case Beat::Ready:
+        firstLine = "Saat muncul 'PESANAN!', klik pelanggannya untuk mengantar.";
+        secondLine = "Jaga reputasi, kejar 100 koin. Yuk, buka warungnya!";
+        button = "BUKA WARUNG";
+        break;
+    }
+    pushText(148, 505, 3.2f, ink, firstLine, false);
+    pushText(148, 538, 3.2f, ink, secondLine, false);
+    pushLine(148, 585, 1129, 585, 1, {.68f, .47f, .31f, 1});
+
+    if (askingName) {
+        const float fieldX = 148;
+        const bool showCaret = std::fmod(introduction.elapsed, 1.0f) < .65f;
+        const glm::vec4 fieldBorder = introduction.nameRequired ? glm::vec4{.71f,.24f,.14f,1} : teal;
+        pushRect(fieldX, 599, 691, 649, fieldBorder);
+        pushRect(fieldX + 2, 601, 689, 647, {1,.97f,.88f,1});
+        const std::string fieldText = introduction.name.empty() ? "Ketik nama kamu" : introduction.name;
+        pushText(fieldX + 18, 613, 3.0f, introduction.name.empty() ? muted : ink,
+                 fieldText, false);
+        if (showCaret && !introduction.name.empty()) {
+            const float caretX = fieldX + 20 + textWidth(introduction.name, 3.0f);
+            pushRect(caretX, 610, caretX + 2, 637, teal);
+        }
+        const std::string hint = introduction.nameRequired ? "Isi nama dulu, ya."
+            : std::to_string(introduction.name.size()) + "/" +
+              std::to_string(PlayerProfile::maxNameLength) + " karakter";
+        pushText(710, 616, 2.0f, introduction.nameRequired ? fieldBorder : muted, hint, false);
+    } else {
+        for (int i = 0; i < 4; ++i) {
+            const float x = 148.0f + 24.0f * i;
+            pushRect(x, 618, x + 16, 623,
+                     i <= static_cast<int>(introduction.beat) ? teal : glm::vec4{.78f,.66f,.51f,1});
+        }
+        pushText(265, 613, 2.0f, muted, "Enter: lanjut    Esc: pilih karakter", false);
+    }
+
+    const float x = Introduction::buttonX;
+    const float y = Introduction::buttonY;
+    const float width = Introduction::buttonWidth;
+    const float height = Introduction::buttonHeight;
+    pushRect(x, y + 4, x + width, y + height, ink);
+    pushRect(x, y, x + width, y + height - 4,
+             introduction.buttonHovered ? glm::vec4{.22f,.41f,.32f,1} : teal);
+    pushText(x + (width - textWidth(button, 3.0f)) * .5f,
+             y + 10, 3.0f, paper, button, false);
+}
+
+void Renderer::drawTitlePage(Page page, float time, int hovered, bool fullscreen,
                              bool animated) {
     const glm::vec4 cream{1.0f,0.96f,0.77f,1};
     const glm::vec4 ink{0.12f,0.20f,0.19f,1};
@@ -577,7 +701,7 @@ void Renderer::drawTitlePage(int page, float time, int hovered, bool fullscreen,
                         const std::string& text) {
         const float x=std::round(cx-textWidth(text,size)*0.5f);
         pushText(x,y,size,color,text,false);
-        // Single glyph pass preserves the counters and spacing of the pixel font.
+        // A single glyph pass preserves the counters and spacing.
     };
     auto kawung = [&](float x,float y,float scale,const glm::vec4& color) {
         for (const glm::vec2& p : {glm::vec2{-3,-3},glm::vec2{3,-3},
@@ -615,7 +739,7 @@ void Renderer::drawTitlePage(int page, float time, int hovered, bool fullscreen,
     };
 
     const auto logoStart = vertices_.size();
-    const auto logoTextStart = textVertices_.size();
+    const auto logoTextStart = uiFont_.vertices.size();
     // Original block-letter logo, with stepped outline and terracotta depth.
     // The letter pixels are geometry, so the mark is independent of UI fonts.
     const unsigned char letters[5][7]={
@@ -725,9 +849,9 @@ void Renderer::drawTitlePage(int page, float time, int hovered, bool fullscreen,
     const float floatY=animated?std::round(6.0f*std::sin(time*1.35f)):0.0f;
     for (auto i=logoStart;i<vertices_.size();++i)
         vertices_[i].position.y+=floatY;
-    for (auto i=logoTextStart;i<textVertices_.size();++i)
-        textVertices_[i].position.y+=floatY;
-    if (page==1) {
+    for (auto i = logoTextStart; i < uiFont_.vertices.size(); ++i)
+        uiFont_.vertices[i].position.y += floatY;
+    if (page == Page::Title) {
         // A compact, central menu leaves the illustrated warung visible.
         const char* labels[]={"MULAI","SETTING","KREDIT","KELUAR"};
         for (int i=0;i<4;++i) {
@@ -743,11 +867,11 @@ void Renderer::drawTitlePage(int page, float time, int hovered, bool fullscreen,
                  "Enter: mulai    S: setting    C: kredit");
     } else {
         board(367,316,546,293,false);
-        centered(640,335,3.7f,cream,page==2?"Kredit":"Setting");
-        if (page==2) {
+        centered(640,335,3.7f,cream,page == Page::Credits ? "Kredit" : "Setting");
+        if (page == Page::Credits) {
             centered(640,394,2.2f,cream,"Tim pembuat");
             centered(640,435,2.1f,cream,"Nama dan NIM belum diisi");
-            centered(640,489,1.7f,cream,"Font: Gohu Pixel");
+            centered(640,489,1.7f,cream,"Font: Pixelify Sans");
             centered(640,518,1.7f,cream,"Animasi latar: aset proyek WARVA");
         } else {
             board(408,393,464,58,hovered==4);
@@ -1636,7 +1760,7 @@ void Renderer::drawWorldLabels(const World& world) {
     }
 }
 
-void Renderer::drawHud(const World& world) {
+void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
     const glm::vec4 cream{0.96f, 0.89f, 0.72f, 1.0f};
     const glm::vec4 gold{0.98f, 0.72f, 0.36f, 1.0f};
     const glm::vec4 muted{0.66f, 0.75f, 0.80f, 1.0f};
@@ -1668,33 +1792,51 @@ void Renderer::drawHud(const World& world) {
     pushDiamond(374.0f, 40.0f, 8.0f, 8.0f, gold);
 
     // --- Time / reputation / customers --------------------------------------
-    pushPanel(856.0f, 20.0f, 1256.0f, 112.0f, panelFill, panelBorder);
-    pushLine(1010.0f, 30.0f, 1010.0f, 90.0f, 2.0f,
+    pushPanel(440.0f, 20.0f, 840.0f, 112.0f, panelFill, panelBorder);
+    pushLine(594.0f, 30.0f, 594.0f, 90.0f, 2.0f,
              {panelBorder.r, panelBorder.g, panelBorder.b, 0.45f});
 
-    pushText(872.0f, 28.0f, 1.6f, muted, "WAKTU");
+    pushText(456.0f, 28.0f, 1.8f, muted, "WAKTU");
     const int seconds = std::max(0, static_cast<int>(std::ceil(world.timeLeft())));
     char clock[8];
     std::snprintf(clock, sizeof(clock), "%d:%02d", seconds / 60, seconds % 60);
-    pushText(872.0f, 46.0f, 3.2f, world.timeLeft() < 15.0f ? red : cream, clock);
-    pushRect(872.0f, 84.0f, 994.0f, 92.0f, {0.10f, 0.13f, 0.15f, 1.0f});
+    pushText(456.0f, 46.0f, 3.2f, world.timeLeft() < 15.0f ? red : cream, clock);
+    pushRect(456.0f, 84.0f, 578.0f, 92.0f, {0.10f, 0.13f, 0.15f, 1.0f});
     const float timeRatio = std::clamp(
         world.timeLeft() / std::max(0.001f, world.shiftLength()), 0.0f, 1.0f);
-    pushRect(872.0f, 84.0f, 872.0f + 122.0f * timeRatio, 92.0f,
+    pushRect(456.0f, 84.0f, 456.0f + 122.0f * timeRatio, 92.0f,
              world.timeLeft() < 15.0f ? red : muted);
 
-    pushText(1030.0f, 28.0f, 1.6f, muted, "REPUTASI");
+    pushText(614.0f, 28.0f, 1.8f, muted, "REPUTASI");
     for (int i = 0; i < world.maxReputation(); ++i) {
         const bool active = i < world.reputation();
-        const float cx = 1042.0f + static_cast<float>(i) * 30.0f;
+        const float cx = 626.0f + static_cast<float>(i) * 30.0f;
         pushDiamond(cx, 58.0f, 10.0f, 9.0f,
                     active ? red : glm::vec4{0.24f, 0.22f, 0.22f, 1.0f});
         pushDiamond(cx, 58.0f, 5.5f, 5.0f,
                     active ? gold : glm::vec4{0.13f, 0.13f, 0.14f, 1.0f});
     }
-    pushText(1030.0f, 78.0f, 1.6f, cream,
+    pushText(614.0f, 78.0f, 1.8f, cream,
              "LAYAN " + std::to_string(world.served()) + "   HILANG " +
                  std::to_string(world.lostCustomers()));
+
+    // Player profile
+    const glm::vec4 green{0.45f, 0.76f, 0.57f, 1.0f};
+    pushPanel(876, 20, 1256, 112, panelFill, panelBorder);
+    pushPanel(894, 34, 944, 84, {0.10f, 0.20f, 0.17f, 1}, green);
+    const std::string initial = profile.name.substr(0, 1);
+    pushText(919 - textWidth(initial, 3.0f) * .5f, 47, 3.0f, cream, initial);
+    const float fullNameWidth = textWidth(profile.name, 3.0f);
+    const float nameScale = fullNameWidth > 276 ? 3.0f * 276 / fullNameWidth : 3.0f;
+    pushText(962, 30, nameScale, cream, profile.name);
+    pushText(962, 63, 2.2f, gold, "LEVEL " + std::to_string(profile.level()));
+    const std::string exp = std::to_string(profile.levelExp()) + "/" +
+                            std::to_string(PlayerProfile::expPerLevel) + " EXP";
+    constexpr float expScale = 2.4f;
+    pushText(1238 - textWidth(exp, expScale), 63, expScale, muted, exp);
+    const float expRatio = static_cast<float>(profile.levelExp()) / PlayerProfile::expPerLevel;
+    pushRect(894, 94, 1238, 102, {0.13f, 0.18f, 0.20f, 1.0f});
+    pushRect(894, 94, 894 + 344 * expRatio, 102, green);
 
     // --- Intro banner -------------------------------------------------------
     const float elapsed = world.elapsed();
@@ -1746,6 +1888,7 @@ void Renderer::drawHud(const World& world) {
 
     // --- Result overlay -----------------------------------------------------
     if (world.result() != ShiftResult::Playing) {
+        flushUi();
         const bool won = world.result() == ShiftResult::Won;
         pushRect(0.0f, 0.0f, kVirtualWidth, kVirtualHeight,
                  {0.02f, 0.02f, 0.03f, 0.55f});
@@ -1921,28 +2064,29 @@ void Renderer::pushPanel(float x0, float y0, float x1, float y1,
 
 void Renderer::pushText(float x, float y, float scale, const glm::vec4& color,
                         const std::string& text, bool shadow) {
-    const float factor = std::max(1.0f, std::round(scale * 10.0f / 14.0f));
+    const float factor = scale * kFontScale;
     if (shadow) pushText(x+1,y+1,scale,{0,0,0,color.a*0.35f},text,false);
     float penX=0, penY=0;
-    vertices_.swap(textVertices_);
+    vertices_.swap(uiFont_.vertices);
     for (unsigned char c : text) {
         if (c<32 || c>126) c='?';
         stbtt_aligned_quad q{};
-        stbtt_GetBakedQuad(fontGlyphs_,1024,1024,c-32,&penX,&penY,&q,1);
-        pushQuadTL(std::round(x)+q.x0*factor, std::round(y)+(q.y0+11)*factor,
+        stbtt_GetBakedQuad(uiFont_.glyphs, kFontAtlasSize, kFontAtlasSize,
+                          c - 32, &penX, &penY, &q, 1);
+        pushQuadTL(x + q.x0 * factor, y + (q.y0 + uiFont_.capHeight) * factor,
                    (q.x1-q.x0)*factor,(q.y1-q.y0)*factor,
                    color,{q.s0,q.t0},{q.s1,q.t1});
     }
-    vertices_.swap(textVertices_);
+    vertices_.swap(uiFont_.vertices);
 }
 
 float Renderer::textWidth(const std::string& text, float scale) const {
     float width=0;
     for (unsigned char c : text) {
         if (c<32 || c>126) c='?';
-        width += fontGlyphs_[c-32].xadvance;
+        width += uiFont_.glyphs[c-32].xadvance;
     }
-    return width*std::max(1.0f, std::round(scale*10.0f/14.0f));
+    return width * scale * kFontScale;
 }
 
 void Renderer::pushKeycap(float x, float y, const std::string& label) {
@@ -1954,6 +2098,14 @@ void Renderer::pushKeycap(float x, float y, const std::string& label) {
              {0.52f, 0.36f, 0.20f, 1.0f});
     pushText(x + 7.0f, y + 4.0f, 2.0f, {0.16f, 0.11f, 0.08f, 1.0f}, label,
              false);
+}
+
+void Renderer::flushUi() {
+    flush(atlas_.id());
+    vertices_.clear();
+    vertices_.swap(uiFont_.vertices);
+    flush(uiFont_.atlas.id());
+    vertices_.clear();
 }
 
 void Renderer::flush(GLuint texture, bool pixelate) {

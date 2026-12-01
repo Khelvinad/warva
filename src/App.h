@@ -22,18 +22,23 @@ private:
     void shutdown();
     void updateTitle(double fps);
     void toggleFullscreen();
+    void beginIntroduction();
+    void advanceIntroduction();
+    void appendNameCharacter(unsigned int character);
 
     GLFWwindow* window_ = nullptr;
     Input input_;
     World world_;
     Renderer renderer_;
+    PlayerProfile profile_;
+    Introduction introduction_;
     bool fullscreen_ = false;
     bool f11Down_ = false;
     bool escapeDown_ = false;
     bool restartDown_ = false;
     bool enterDown_ = false;
     bool animatedBackground_ = true;
-    int menuPage_ = 1; // 0: gameplay, 1: title, 2: credits, 3: settings, 4: character select
+    Page page_ = Page::Title;
 };
 
 } // namespace warva

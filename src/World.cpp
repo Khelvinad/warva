@@ -35,6 +35,7 @@ void World::restart() {
     characters_.clear();
     tables_.clear();
     props_.clear();
+    vehicles_.clear();
 
     result_ = ShiftResult::Playing;
     timeLeft_ = shiftLength_;

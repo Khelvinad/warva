@@ -4,7 +4,15 @@
 
 `title/java-afternoon.png`, `title/cloud.png`, `title/motorcycle.png`, and `title/car.png` are earlier visual studies. The current Start page does not load them.
 
-`fonts/GohuFont14-Regular.ttf`: Gohu 14 pixel font from the system Nerd Fonts installation. Copyright Hugo Chargois, converted by Guilherme Maeda; license in `fonts/LICENSE-Gohu.txt`. The UI uses integer glyph scales, hard alpha coverage, and nearest-neighbor sampling. `DejaVuSans.ttf` is retained as an earlier typography study.
+`fonts/PixelifySans-Regular.ttf` is embedded for the in-game interface. Copyright the Pixelify Sans Project Authors under the SIL Open Font License in `fonts/LICENSE-PixelifySans.txt`. Atkinson Hyperlegible, Gohu 14, and DejaVu Sans are retained as earlier typography studies.
+
+## Dialogue portraits
+
+`characters/portraits/bapak-emak-dialogue.png` was generated with the built-in ImageGen tool, using the original WARVA character designs as the basis for both portraits.
+
+```text
+Create one transparent side-by-side sprite atlas for the original indie game WARVA, 2D pixel art visual novel dialogue portraits of Bapak in the LEFT half and Emak in the RIGHT half. Both waist-up, facing slightly toward the center, looking at the viewer with warmly expressive eyes and a natural welcoming smile. Bapak: jolly middle-aged Javanese warung owner, black peci, dark bushy mustache, muted olive green t-shirt, brown geometric batik sarong glimpsed at waist, one open welcoming hand. Emak: friendly middle-aged Javanese warung owner, terracotta hijab, dark teal green flower-print daster, cream apron, folded hands. Hand-drawn flat 2D RPG pixel art with intentional clusters, dark warm contours, rich warm late-afternoon highlights, retro 32-bit adventure quality. Both complete silhouettes end at the waist and have equal visual scale. Keep the two characters completely separate with a wide transparent gutter at the image midpoint and safe margins. Isolated transparent background, no props, no text, no watermark, no border, no decorative shapes. Landscape atlas.
+```
 
 All binary assets are embedded by `cmake/EmbedAssets.cmake`; the executable does not load them from disk at runtime. No runtime network connection is used.
 

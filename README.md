@@ -16,6 +16,8 @@ Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa ga
 - Menang saat target koin tercapai; kalah saat waktu habis di bawah target atau reputasi habis.
 - HUD: koin/target, waktu, reputasi, jumlah dilayani/hilang, toast, dan layar hasil.
 - Menu utama, layar kredit, pengaturan (layar penuh), F11, dan jeda otomatis saat jendela kehilangan fokus.
+- Adegan pembuka dengan Pak Darno atau Emak Sri sesuai pilihan karakter. Nama yang dimasukkan saat dialog dipakai pada profil di pojok kanan atas.
+- Profil disimpan lokal. Pesanan yang diantar memberi 20 EXP, shift yang berhasil memberi bonus 50 EXP, dan setiap 100 EXP menaikkan level.
 - Resolusi virtual 1280×720 dengan pixelation 2× agar tampilan tetap bergaya pixel art.
 
 ## Kontrol
@@ -26,7 +28,7 @@ Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa ga
 | `Esc` | Kembali ke menu (dari permainan) / keluar dari menu |
 | `F11` | Aktifkan/nonaktifkan layar penuh |
 | `R` | Ulangi shift setelah shift selesai |
-| `Enter` | Mulai dari menu utama |
+| `Enter` | Mulai dari menu utama, lanjutkan percakapan, atau konfirmasi nama |
 
 ## Menjalankan
 

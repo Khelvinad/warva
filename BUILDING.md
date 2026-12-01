@@ -95,7 +95,7 @@ ctest --test-dir build --output-on-failure
 - Click-to-serve flow with walking staff, order bubbles, patience bars, and
   coins; leaving customers detour to the attendant and show a speech bubble.
 - HUD and result overlay drawn in a separate UI pass over the pixelated scene.
-- Menu background video/PNG, Gohu Pixel font, and all assets embedded into the
+- Menu background video/PNG, Pixelify Sans font, and assets embedded into the
   executable by CMake; no runtime asset files or network connection required.
 - Letterboxed 1280x720 virtual resolution on window resize and a 2x pixelation
   pass for the pixel-art look.
