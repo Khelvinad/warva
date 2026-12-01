@@ -3,8 +3,9 @@
 WARVA is a single-shift 3D warung prototype built directly on GLFW and
 OpenGL 3.3. A perspective camera looks down on the warung and its parking
 lot; customers sit, order, and wait for the staff. Click a customer once their
-order bubble appears and the staff walks over to serve them. After eating,
-each customer walks to the parking attendant, who says "Mas 2 ribu Mas".
+order bubble appears and the staff walks over to serve them. Customers arrive
+by motorcycle or car, park, and walk to a table. After eating, they pay Rp2,000
+to the attendant and drive back to the street in the same vehicle.
 
 ## Prerequisites
 
@@ -71,15 +72,16 @@ ctest --test-dir build --output-on-failure
 ## The shift loop
 
 - 90 seconds, 100 coin target, 20 coins per delivered order.
-- Three tables. Customers spawn whenever a table is free, walk in, sit, and
-  cook for 3 seconds.
+- Customers arrive when a table and a parking bay are free. Their order
+  takes 3 seconds to prepare once they sit.
 - A **PESANAN!** bubble marks a ready order. Patience is 16 seconds from the
   moment the customer sits; losing a customer costs one reputation.
-- After eating, every customer walks to the parking attendant in the same
-  scene. The attendant raises a hand and the **MAS 2 RIBU MAS** bubble appears
-  for about three seconds before the customer heads out to the street.
+- The attendant says **MAS, 2 RIBU MAS** and collects Rp2,000 from each customer
+  who finishes eating. The HUD and results show parking revenue in rupiah
+  alongside the order coin total.
 - Three reputation points. The shift is lost when reputation reaches zero or
-  time runs out below the coin target.
+  time runs out below the coin target. Once the warung closes, the results
+  wait for customers to drive out.
 
 ## What this build already demonstrates
 
@@ -95,7 +97,7 @@ ctest --test-dir build --output-on-failure
 - Click-to-serve flow with walking staff, order bubbles, patience bars, and
   coins; leaving customers detour to the attendant and show a speech bubble.
 - HUD and result overlay drawn in a separate UI pass over the pixelated scene.
-- Menu background video/PNG, Gohu Pixel font, and all assets embedded into the
+- Menu background video/PNG, Pixelify Sans font, and assets embedded into the
   executable by CMake; no runtime asset files or network connection required.
 - Letterboxed 1280x720 virtual resolution on window resize and a 2x pixelation
   pass for the pixel-art look.
@@ -104,8 +106,7 @@ ctest --test-dir build --output-on-failure
 
 ## Not implemented yet
 
-- Cashier, cooking stations, and table cleaning (the parking fee is currently
-  a visual gag; it does not add coins).
+- Cashier, cooking stations, and table cleaning.
 - Rush-hour events, upgrades, and additional levels.
 - Detail character portraits and audio.
 - Pathfinding around obstacles; characters currently walk in a straight line.

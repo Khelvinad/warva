@@ -11,7 +11,9 @@ dependency or version changes.
 | GLAD | Generated for OpenGL 3.3 Core | MIT | OpenGL function loader. |
 | stb_image | Current vendored snapshot | Public domain / MIT | PNG loading. |
 | stb_truetype | Current vendored snapshot | Public domain / MIT | TrueType UI font atlas generation. |
-| Gohu 14 | Bundled Nerd Fonts TTF | See `assets/fonts/LICENSE-Gohu.txt` | Pixel UI typography, embedded in executable. |
+| Atkinson Hyperlegible | Bundled unmodified TTF | SIL OFL 1.1, see `assets/fonts/LICENSE-AtkinsonHyperlegible.txt` | Earlier typography study. |
+| Pixelify Sans | Bundled unmodified TTF | SIL OFL 1.1, see `assets/fonts/LICENSE-PixelifySans.txt` | In-game typography, embedded in executable. |
+| Gohu 14 | Bundled Nerd Fonts TTF | See `assets/fonts/LICENSE-Gohu.txt` | Earlier typography study. |
 | DejaVu Sans | Bundled unmodified TTF | See `assets/fonts/LICENSE-DejaVu.txt` | Earlier typography study; not embedded. |
 | Khronos `khrplatform.h` | Bundled with GLAD | Khronos MIT-style notice | Platform types for GLAD. |
 

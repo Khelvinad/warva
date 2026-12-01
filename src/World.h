@@ -188,6 +188,8 @@ public:
 
     // Simplified shift state used by the HUD.
     ShiftResult result() const { return result_; }
+    bool closing() const { return closingResult_ != ShiftResult::Playing && result_ == ShiftResult::Playing; }
+    int parkingIncome() const { return parkingPaid_ * 2000; }
     float timeLeft() const { return timeLeft_; }
     float shiftLength() const { return shiftLength_; }
     int coins() const { return coins_; }
@@ -261,6 +263,9 @@ private:
 
     // Shift state.
     ShiftResult result_ = ShiftResult::Playing;
+    ShiftResult closingResult_ = ShiftResult::Playing;
+    float closingLeft_ = 0.0f;
+    void beginClosing(ShiftResult result);
     float shiftLength_ = 120.0f;
     float timeLeft_ = 90.0f;
     int coinTarget_ = 100;

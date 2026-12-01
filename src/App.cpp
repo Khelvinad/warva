@@ -62,6 +62,30 @@ int App::run() {
                 reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
 
     input_.attach(window_);
+    profile_.load();
+    glfwSetWindowUserPointer(window_, this);
+    glfwSetCharCallback(window_, [](GLFWwindow* window, unsigned int character) {
+        static_cast<App*>(glfwGetWindowUserPointer(window))->appendNameCharacter(character);
+    });
+    glfwSetKeyCallback(window_, [](GLFWwindow* window, int key, int, int action, int mods) {
+        auto& app = *static_cast<App*>(glfwGetWindowUserPointer(window));
+        if (app.page_ != Page::Introduction ||
+            app.introduction_.beat != Introduction::Beat::Name) return;
+
+        if (key == GLFW_KEY_BACKSPACE && (action == GLFW_PRESS || action == GLFW_REPEAT) &&
+            !app.introduction_.name.empty()) {
+            app.introduction_.name.pop_back();
+            app.introduction_.nameRequired = false;
+        }
+        if (key == GLFW_KEY_V && action == GLFW_PRESS && (mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER))) {
+            if (const char* clipboard = glfwGetClipboardString(window)) {
+                for (; *clipboard && app.introduction_.name.size() < PlayerProfile::maxNameLength;
+                     ++clipboard) {
+                    app.appendNameCharacter(static_cast<unsigned char>(*clipboard));
+                }
+            }
+        }
+    });
 
     std::string error;
     if (!renderer_.init(error)) {
@@ -72,7 +96,10 @@ int App::run() {
 
     // Opt-in render capture for checking the real OpenGL character-selection page.
     const char* capturePath=std::getenv("WARVA_PREVIEW_CAPTURE");
-    if (capturePath && *capturePath) { menuPage_=4; animatedBackground_=false; }
+    if (capturePath && *capturePath) {
+        page_ = Page::CharacterSelect;
+        animatedBackground_ = false;
+    }
     double lastTime = glfwGetTime();
     double accumulator = 0.0;
     double titleTimer = 0.0;
@@ -88,10 +115,11 @@ int App::run() {
         const bool creditsKey = glfwGetKey(window_, GLFW_KEY_C) == GLFW_PRESS;
         const bool helpKey = glfwGetKey(window_, GLFW_KEY_S) == GLFW_PRESS;
         if (escape && !escapeDown_) {
-            if(menuPage_==0) menuPage_=6;
-            else if(menuPage_==6) menuPage_=0;
-            else if (menuPage_ == 2 || menuPage_ == 3 || menuPage_ == 4 || menuPage_ == 5) menuPage_ = 1;
-            else glfwSetWindowShouldClose(window_, GLFW_TRUE);
+            if (page_ == Page::Shift) page_ = Page::Pause;
+            else if (page_ == Page::Pause) page_ = Page::Shift;
+            else if (page_ == Page::Title) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+            else if (page_ == Page::Introduction) page_ = Page::CharacterSelect;
+            else page_ = Page::Title;
         }
         escapeDown_ = escape;
         const bool f11Now = glfwGetKey(window_, GLFW_KEY_F11) == GLFW_PRESS;
@@ -101,23 +129,24 @@ int App::run() {
         // After a finished shift the R key starts a fresh run without a detour
         // through the title screen.
         const bool restartNow = glfwGetKey(window_, GLFW_KEY_R) == GLFW_PRESS;
-        if (restartNow && !restartDown_ && menuPage_ == 0 &&
+        if (restartNow && !restartDown_ && page_ == Page::Shift &&
             world_.result() != ShiftResult::Playing) {
             world_.restart();
             accumulator = 0.0;
         }
         restartDown_ = restartNow;
-        auto edge=[&](int key,bool& prev){bool now=glfwGetKey(window_,key)==GLFW_PRESS;bool fire=now&&!prev;prev=now;return fire;};
-        static bool pDown=false,wDown=false,tabDown=false,hDown=false;
-        const bool p=edge(GLFW_KEY_P,pDown),w=edge(GLFW_KEY_W,wDown),tab=edge(GLFW_KEY_TAB,tabDown),help=edge(GLFW_KEY_H,hDown);
-        if(menuPage_==0){if(p)world_.expand(true);if(w)world_.expand(false);if(tab)world_.toggleCamera();}
-        else if(menuPage_==1&&help)menuPage_=5;
-
-        const auto startGame = [&]() {
-            world_.newGame();
-            accumulator = 0.0;
-            menuPage_ = 0;
+        auto edge = [&](int key, bool& previous) {
+            const bool down = glfwGetKey(window_, key) == GLFW_PRESS;
+            const bool fired = down && !previous; previous = down; return fired;
         };
+        static bool pDown=false,wDown=false,tabDown=false,hDown=false;
+        const bool buyP=edge(GLFW_KEY_P,pDown), buyW=edge(GLFW_KEY_W,wDown),
+                   tab=edge(GLFW_KEY_TAB,tabDown), guide=edge(GLFW_KEY_H,hDown);
+        if (page_ == Page::Shift) {
+            if (buyP) world_.expand(true);
+            if (buyW) world_.expand(false);
+            if (tab) world_.toggleCamera();
+        } else if (page_ == Page::Title && guide) page_ = Page::Guide;
 
         input_.beginFrame();
 
@@ -129,47 +158,71 @@ int App::run() {
 
         if (focused && animatedBackground_) backgroundTime += static_cast<float>(frameTime);
         if (focused) {
-            if (menuPage_ == 0) {
+            if (page_ == Page::Shift) {
                 world_.handleInput(input_);
             } else {
                 const ScreenPoint mouse = input_.mouseVirtual();
                 const auto inside = [&](float x,float y,float w,float h) {
                     return mouse.x>=x && mouse.x<=x+w && mouse.y>=y && mouse.y<=y+h;
                 };
-                if (input_.consumeClick()) {
-                    if (menuPage_==1) {
-                        if (inside(310,633,660,38)) menuPage_=5;
-                        else if (inside(490,321,300,58)) menuPage_=4;
-                        else if (inside(490,397,300,58)) menuPage_=3;
-                        else if (inside(490,473,300,58)) menuPage_=2;
+                const bool clicked = input_.consumeClick();
+                const bool enterPressed = enter && !enterDown_;
+                const Page currentPage = page_;
+                if (clicked) {
+                    if (currentPage == Page::Title) {
+                        if (inside(310,633,660,38)) page_ = Page::Guide;
+                        else if (inside(490,321,300,58)) page_ = Page::CharacterSelect;
+                        else if (inside(490,397,300,58)) page_ = Page::Settings;
+                        else if (inside(490,473,300,58)) page_ = Page::Credits;
                         else if (inside(490,549,300,58))
                             glfwSetWindowShouldClose(window_,GLFW_TRUE);
-                    } else if (menuPage_==4) {
+                    } else if (currentPage == Page::CharacterSelect) {
                         if (inside(260,155,340,406)) world_.selectPlayer(0);
                         else if (inside(680,155,340,406)) world_.selectPlayer(1);
-                        else if (inside(480,590,320,60)) startGame();
-                    } else if(menuPage_==6){
-                        if(inside(480,398,320,58))menuPage_=0;
-                        else if(inside(480,478,320,58))menuPage_=1;
-                    } else if (inside(530,633,220,48)) menuPage_=1;
-                    else if (menuPage_==3 && inside(408,393,464,58)) toggleFullscreen();
-                    else if (menuPage_==3 && inside(408,474,464,58))
-                        animatedBackground_=!animatedBackground_;
+                    } else if (currentPage == Page::Pause) {
+                        if (inside(480,398,320,58)) page_ = Page::Shift;
+                        else if (inside(480,478,320,58)) page_ = Page::Title;
+                    } else if (currentPage == Page::Guide) {
+                        if (inside(530,633,220,48)) page_ = Page::Title;
+                    } else if (currentPage == Page::Settings || currentPage == Page::Credits) {
+                        if (inside(530,633,220,48)) page_ = Page::Title;
+                        else if (currentPage == Page::Settings && inside(408,393,464,58)) toggleFullscreen();
+                        else if (currentPage == Page::Settings && inside(408,474,464,58))
+                            animatedBackground_ = !animatedBackground_;
+                    }
                 }
-                if (menuPage_ == 4) {
+                if (currentPage == Page::CharacterSelect) {
                     if (glfwGetKey(window_,GLFW_KEY_LEFT)==GLFW_PRESS || glfwGetKey(window_,GLFW_KEY_A)==GLFW_PRESS) world_.selectPlayer(0);
                     if (glfwGetKey(window_,GLFW_KEY_RIGHT)==GLFW_PRESS || glfwGetKey(window_,GLFW_KEY_D)==GLFW_PRESS) world_.selectPlayer(1);
-                    if (enter && !enterDown_) startGame();
-                } else if (menuPage_ == 6 && enter && !enterDown_) menuPage_=0;
-                else if (menuPage_ == 1 && enter && !enterDown_) menuPage_ = 4;
-                if (menuPage_ == 1 && creditsKey) menuPage_ = 2;
-                if (menuPage_ == 1 && helpKey) menuPage_ = 3;
+                    if (enterPressed || (clicked && inside(480,590,320,60))) beginIntroduction();
+                } else if (currentPage == Page::Introduction) {
+                    introduction_.elapsed += static_cast<float>(frameTime);
+                    introduction_.buttonHovered = inside(
+                        Introduction::buttonX, Introduction::buttonY,
+                        Introduction::buttonWidth, Introduction::buttonHeight);
+                    if (enterPressed || (clicked && introduction_.buttonHovered)) advanceIntroduction();
+                } else if (currentPage == Page::Pause && enterPressed) {
+                    page_ = Page::Shift;
+                } else if (page_ == Page::Title) {
+                    if (enterPressed) page_ = Page::CharacterSelect;
+                    else if (creditsKey) page_ = Page::Credits;
+                    else if (helpKey) page_ = Page::Settings;
+                }
             }
-            if (menuPage_ == 0) accumulator += frameTime;
+            if (page_ == Page::Shift) accumulator += frameTime;
             else accumulator = 0.0;
-            while (menuPage_ == 0 && accumulator >= kFixedStep) {
+            const int previousServed = world_.served();
+            const bool shiftWasPlaying = world_.result() == ShiftResult::Playing;
+            while (page_ == Page::Shift && accumulator >= kFixedStep) {
                 world_.update(static_cast<float>(kFixedStep));
                 accumulator -= kFixedStep;
+            }
+            int earnedExp = (world_.served() - previousServed) * PlayerProfile::expPerOrder;
+            if (shiftWasPlaying && world_.result() == ShiftResult::Won)
+                earnedExp += PlayerProfile::expPerWin;
+            if (earnedExp > 0) {
+                profile_.addExp(earnedExp);
+                profile_.save();
             }
         } else {
             // Pause the simulation when the window loses focus.
@@ -187,17 +240,18 @@ int App::run() {
             const auto inside=[&](float x,float y,float w,float h) {
                 return mouse.x>=x && mouse.x<=x+w && mouse.y>=y && mouse.y<=y+h;
             };
-            if (menuPage_==1) {
+            if (page_ == Page::Title) {
                 if (inside(490,321,300,58)) menuHover=0;
                 for (int i=0;i<3;++i)
                     if (inside(490,397+i*76.0f,300,58)) menuHover=i+1;
-            } else if (menuPage_==3) {
+            } else if (page_ == Page::Settings) {
                 if (inside(408,393,464,58)) menuHover=4;
                 if (inside(408,474,464,58)) menuHover=5;
             }
-            if (menuPage_!=1 && inside(530,633,220,48)) menuHover=6;
-            renderer_.render(world_,framebufferWidth,framebufferHeight,menuPage_,
-                             backgroundTime,menuHover,fullscreen_,animatedBackground_);
+            if (page_ != Page::Title && inside(530,633,220,48)) menuHover=6;
+            renderer_.render(world_, profile_, introduction_, framebufferWidth,
+                             framebufferHeight, page_, backgroundTime, menuHover,
+                             fullscreen_, animatedBackground_);
         }
         if (capturePath && *capturePath && frames>=4 && framebufferWidth>0 && framebufferHeight>0) {
             std::vector<unsigned char> rgb(framebufferWidth*framebufferHeight*3);
@@ -223,6 +277,49 @@ int App::run() {
 
     shutdown();
     return 0;
+}
+
+void App::beginIntroduction() {
+    world_.newGame();
+    introduction_ = {};
+    introduction_.name = profile_.name;
+    page_ = Page::Introduction;
+}
+
+void App::advanceIntroduction() {
+    using Beat = Introduction::Beat;
+    switch (introduction_.beat) {
+    case Beat::Welcome:
+        introduction_.beat = Beat::Name;
+        break;
+    case Beat::Name: {
+        const std::string name = PlayerProfile::trimName(introduction_.name);
+        if (name.empty()) {
+            introduction_.nameRequired = true;
+            return;
+        }
+        introduction_.name = name;
+        introduction_.beat = Beat::Assignment;
+        break;
+    }
+    case Beat::Assignment:
+        introduction_.beat = Beat::Ready;
+        break;
+    case Beat::Ready:
+        profile_.name = introduction_.name;
+        profile_.save();
+        page_ = Page::Shift;
+        break;
+    }
+    introduction_.elapsed = 0.0f;
+}
+
+void App::appendNameCharacter(unsigned int character) {
+    if (page_ != Page::Introduction || introduction_.beat != Introduction::Beat::Name ||
+        introduction_.name.size() >= PlayerProfile::maxNameLength ||
+        !PlayerProfile::acceptsNameCharacter(character)) return;
+    introduction_.name.push_back(static_cast<char>(character));
+    introduction_.nameRequired = false;
 }
 
 void App::shutdown() {

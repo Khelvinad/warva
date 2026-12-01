@@ -34,6 +34,7 @@ void World::restart() {
     ++day_; ++layoutRevision_; elapsed_=0; introTimer_=0;
     characters_.clear(); tables_.clear(); props_.clear(); vehicles_.clear();
     parkingQueue_.clear(); parkingClerk_=-1; parkingPaid_=0;
+    closingResult_=ShiftResult::Playing; closingLeft_=0.f;
     result_=ShiftResult::Playing; timeLeft_=shiftLength_; coins_=0; reputation_=kMaxReputation;
     served_=lostCustomers_=parkingLost_=0; activeDriver_=-1; spawnTimer_=1.5f; hoveredCustomer_=servingCustomer_=-1;
     toast_.clear(); toastTimer_=parkingDialogTimer_=0; hoveredTable_=-1; hoverValid_=hoverBlocked_=false;
@@ -72,6 +73,10 @@ void World::handleInput(Input& input) {
             else if(inside(480,535,800,570))restart();
         }
         return;
+    }
+    if (closing()) {
+        input.consumeClick(); hoveredCustomer_=-1; hoveredTable_=-1;
+        hoverValid_=hoverBlocked_=false; return;
     }
     // UI clicks are consumed here, never propagated to customer picking.
     if(inside(440,20,840,150)){
@@ -145,13 +150,22 @@ void World::update(float dt) {
 
     if (result_ != ShiftResult::Playing) return;
 
-    timeLeft_ -= dt;
-    if (timeLeft_ <= 0.0f) {
-        timeLeft_ = 0.0f;
-        result_ = coins_ >= coinTarget_ ? ShiftResult::Won : ShiftResult::Lost;
-        setToast(result_ == ShiftResult::Won ? "SHIFT BERHASIL!" : "SHIFT GAGAL!",
-                 4.0f);
-        return;
+    if (!closing()) {
+        timeLeft_ = std::max(0.f, timeLeft_ - dt);
+        if (timeLeft_ <= 0.f)
+            beginClosing(coins_ >= coinTarget_ ? ShiftResult::Won : ShiftResult::Lost);
+    }
+    if (closing()) {
+        closingLeft_ -= dt;
+        // Let served guests eat and vehicles finish entering/exiting.
+        // Unserved guests leave without reputation penalty or parking fee.
+        for (auto& customer : characters_) {
+            if (customer.player) continue;
+            if (customer.state == CustomerState::WalkingIn ||
+                customer.state == CustomerState::Seated ||
+                customer.state == CustomerState::OrderReady)
+                beginLeaving(customer, true);
+        }
     }
 
     Character& staff = characters_.front();
@@ -174,7 +188,7 @@ void World::update(float dt) {
     if(expired>0){parkingLost_+=expired;setToast("ANTREAN PARKIR - PELANGGAN PERGI",2.f);}
     // Spawn new customers while there is room to seat them.
     spawnTimer_ -= dt;
-    if (spawnTimer_ <= 0.0f) {
+    if (!closing() && spawnTimer_ <= 0.0f) {
         if (freeTable() >= 0) {
             spawnCustomer();
             spawnTimer_ = nextSpawnDelay();
@@ -209,7 +223,7 @@ void World::update(float dt) {
                 beginLeaving(customer, true);
                 setToast("PELANGGAN PERGI! -1 REPUTASI", 2.4f);
                 if (reputation_ <= 0) {
-                    result_ = ShiftResult::Lost;
+                    beginClosing(ShiftResult::Lost);
                     setToast("REPUTASI HABIS", 4.0f);
                 }
             } else if (customer.cookLeft <= 0.0f) {
@@ -226,7 +240,7 @@ void World::update(float dt) {
                 beginLeaving(customer, true);
                 setToast("PESANAN TERLAMBAT! -1 REPUTASI", 2.4f);
                 if (reputation_ <= 0) {
-                    result_ = ShiftResult::Lost;
+                    beginClosing(ShiftResult::Lost);
                     setToast("REPUTASI HABIS", 4.0f);
                 }
             }
@@ -248,6 +262,12 @@ void World::update(float dt) {
             break;
         case CustomerState::Leaving: {
             if(customer.vehicleId<0){moveCharacter(customer,kCustomerSpeed,dt);break;}
+            if(customer.leavingAngry && !customer.parkingVisit){
+                if(parkingClerk_==customer.id) parkingClerk_=-1;
+                customer.state=CustomerState::Mounting;
+                customer.target=customer.vehicleSpot+glm::vec2{0,1.3f};
+                break;
+            }
             if(!customer.parkingVisit){
                 // Each occupied bay has a distinct waiting point. The clerk serves
                 // one customer at a time; the queue never occupies a vehicle lane.
@@ -262,7 +282,7 @@ void World::update(float dt) {
             }else if(customer.parkingWait>0){
                 customer.parkingWait-=dt;
                 if(customer.parkingWait<=0){
-                    ++parkingPaid_;
+                    if (!customer.leavingAngry) ++parkingPaid_;
                     if(parkingClerk_==customer.id)parkingClerk_=-1;
                     customer.state=CustomerState::Mounting;
                     customer.target=customer.vehicleSpot+glm::vec2{0,1.3f};
@@ -285,7 +305,26 @@ void World::update(float dt) {
         return (c.state==CustomerState::RidingOut&&c.driveStage==4)||
             (c.state==CustomerState::Leaving&&c.vehicleId<0&&!c.moving&&glm::length(c.position-c.target)<=kArriveRadius);
     }),characters_.end());
-    processParkingQueue();
+    if (!closing()) processParkingQueue();
+    else if (characters_.size() == 1 && vehicles_.empty()) {
+        result_=closingResult_;
+        setToast(result_ == ShiftResult::Won ? "SHIFT BERHASIL!" : "SHIFT GAGAL!",4.f);
+    } else if (closingLeft_ <= 0.f) {
+        // Fail-safe only: a broken route must not trap the player forever.
+        characters_.erase(characters_.begin()+1,characters_.end());
+        vehicles_.clear(); for (auto& table : tables_) table.guestId=-1;
+        parkingClerk_=activeDriver_=servingCustomer_=-1;
+        result_=closingResult_;
+        setToast("PENUTUPAN: BATAS WAKTU JALUR",4.f);
+    }
+}
+
+void World::beginClosing(ShiftResult result) {
+    if (closing()) return;
+    closingResult_=result; closingLeft_=90.f;
+    parkingQueue_.clear(); servingCustomer_=-1;
+    characters_.front().target=staffHome_; characters_.front().moving=true;
+    setToast("WARUNG TUTUP - PELANGGAN PULANG",4.f);
 }
 
 void World::startServe(const Character& customer) {
@@ -388,13 +427,13 @@ int World::freeParkingSlot() const {
 }
 
 void World::toggleParkingPolicy(){
-    if(result_!=ShiftResult::Playing) return;
+    if(result_!=ShiftResult::Playing || closing()) return;
     allowParkingQueue_=!allowParkingQueue_;
     setToast(allowParkingQueue_?"PARKIR: IZINKAN ANTRE":"PARKIR: TOLAK JIKA PENUH",1.6f);
 }
 
 void World::processParkingQueue(){
-    if(parkingQueue_.empty()||result_!=ShiftResult::Playing||activeDriver_!=-1)return;
+    if(parkingQueue_.empty()||result_!=ShiftResult::Playing||closing()||activeDriver_!=-1)return;
     // Departures and previously admitted riders have priority on the shared lane.
     for(const auto& c:characters_)
         if(c.state==CustomerState::RidingIn||c.state==CustomerState::RidingOut)return;

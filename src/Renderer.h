@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Introduction.h"
 #include "Scene3D.h"
 #include "Shader.h"
 #include "Texture.h"
@@ -24,15 +25,23 @@ public:
     bool init(std::string& error);
     void shutdown();
 
-    void render(const World& world, int framebufferWidth, int framebufferHeight,
-                int menuPage = 0, float uiTime = 0.0f, int menuHover = -1,
-                bool fullscreen = false, bool animated = true);
+    void render(const World& world, const PlayerProfile& profile,
+                const Introduction& introduction, int framebufferWidth,
+                int framebufferHeight, Page page, float uiTime, int menuHover,
+                bool fullscreen, bool animated);
 
 private:
     struct Vertex {
         glm::vec2 position;
         glm::vec2 uv;
         glm::vec4 color;
+    };
+
+    struct Font {
+        Texture atlas;
+        stbtt_bakedchar glyphs[95]{};
+        float capHeight = 0.0f;
+        std::vector<Vertex> vertices;
     };
 
     struct CharacterUV {
@@ -52,11 +61,12 @@ private:
     void drawShadows(const World& world);
     void drawEntities(const World& world);
     void drawWorldLabels(const World& world);
-    void drawHud(const World& world);
+    void drawHud(const World& world, const PlayerProfile& profile);
+    void drawIntroduction(int choice, const Introduction& introduction);
     void drawCharacterModel(int choice, float cx, float footY, float scale,
                             float yaw, float time, bool walking);
     void drawCharacterSelect(int selected, float time, bool animated);
-    void drawTitlePage(int page, float time, int hovered, bool fullscreen,
+    void drawTitlePage(Page page, float time, int hovered, bool fullscreen,
                        bool animated);
 
     void drawTable(const World& world, const glm::vec2& foot, int variant);
@@ -93,11 +103,13 @@ private:
     void pushKeycap(float x, float y, const std::string& label);
     float textWidth(const std::string& text, float scale) const;
 
+    void flushUi();
     void flush(GLuint texture, bool pixelate = false);
 
     Shader shader_;
     Texture atlas_;
     Texture characterTexture_;
+    Texture dialoguePortraits_;
     Texture titleFrame_;
     unsigned char* titleFrames_ = nullptr;
     int* titleDelays_ = nullptr;
@@ -106,9 +118,7 @@ private:
     int titleDurationMs_ = 0;
     int titleWidth_ = 0;
     int titleHeight_ = 0;
-    Texture fontAtlas_;
-    stbtt_bakedchar fontGlyphs_[95]{};
-    std::vector<Vertex> textVertices_;
+    Font uiFont_;
     GLuint vao_ = 0;
     GLuint vbo_ = 0;
     GLuint sceneFbo_ = 0;
