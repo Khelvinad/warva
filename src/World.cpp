@@ -13,13 +13,14 @@ namespace {
 constexpr float kStaffSpeed = 3.7f;
 constexpr float kCustomerSpeed = 2.5f;
 constexpr float kPatience = 25.0f;
-constexpr float kCookTime = 3.0f;
-constexpr float kEatTime = 2.6f;
+constexpr float kOrderSeconds = 1.15f;
+constexpr float kBillSeconds = 1.10f;
 constexpr float kParkingWait = 0.9f;
 constexpr float kParkingDialog = 3.2f;
 constexpr float kArriveRadius = 0.06f;
 
 glm::vec2 tableSpot(const glm::vec2& table) { return table + glm::vec2{0.0f, 0.95f}; }
+glm::vec2 serviceSpot(const Table& table) { return table.position + glm::vec2{0.0f, 1.8f}; }
 
 void faceHeading(Character& character, const glm::vec2& delta) {
     if (glm::length(delta) > 0.0001f) {
@@ -41,6 +42,8 @@ void World::restart() {
     closingResult_=ShiftResult::Playing; closingLeft_=0.f;
     result_=ShiftResult::Playing; timeLeft_=shiftLength_; coins_=0; reputation_=kMaxReputation;
     served_=lostCustomers_=parkingLost_=0; activeDriver_=-1; spawnTimer_=1.5f; hoveredCustomer_=servingCustomer_=-1;
+    deliveryQueue_.clear(); cleaningTable_=-1; cleaningLeft_=0.f;
+    nextKitchenTicket_=0; shiftPanel_=shift_ui::Panel::None;
     toast_.clear(); toastTimer_=parkingDialogTimer_=0; hoveredTable_=-1; hoverValid_=hoverBlocked_=false;
     parkingFocus_=true; toggleCamera();
     Character staff; staff.id=nextId_++; staff.player=true; staff.position=staff.target=staffHome_;
@@ -245,17 +248,25 @@ void World::handleInput(Input& input) {
         input.consumeClick(); hoveredCustomer_=-1; hoveredTable_=-1;
         hoverValid_=hoverBlocked_=false; return;
     }
-    if(inside(856,122,1256,215)||inside(24,122,404,260)){hoveredCustomer_=-1;hoveredTable_=-1;hoverValid_=hoverBlocked_=false;input.consumeClick();return;}
-    // UI clicks are consumed here, never propagated to customer picking.
-    if(inside(440,20,840,150)){
-        hoveredCustomer_=-1;hoveredTable_=-1;hoverValid_=hoverBlocked_=false;
-        if(input.consumeClick()&&inside(454,118,826,143))toggleParkingPolicy();
-        return;
-    }
     hoverValid_ = false;
     hoveredTable_ = -1;
     hoveredCustomer_ = -1;
     hoverBlocked_ = false;
+
+    using namespace shift_ui;
+    const auto over = [&](const Rect& rect) { return rect.contains(mouse.x, mouse.y); };
+    if (over(top) || over(bottom) || (shiftPanel_ != Panel::None && over(drawer))) {
+        if (input.consumeClick()) {
+            Panel selected = Panel::None;
+            if (over(kitchen)) selected = Panel::Kitchen;
+            else if (over(parkingTab)) selected = Panel::Parking;
+            else if (over(shift)) selected = Panel::Shift;
+            if (selected != Panel::None) shiftPanel_ = shiftPanel_ == selected ? Panel::None : selected;
+            else if (over(dismiss)) shiftPanel_ = Panel::None;
+            else if (shiftPanel_ == Panel::Parking && over(parkingPolicy)) toggleParkingPolicy();
+        }
+        return;
+    }
 
     glm::vec2 ground{0.0f};
     glm::vec2 clickTile{0.0f};
@@ -298,11 +309,7 @@ void World::handleServeClick(const glm::vec2& tilePoint) {
     if (customer == nullptr || customer->state != CustomerState::OrderReady) {
         return;
     }
-    if (staffBusy()) {
-        setToast("PELAYAN MASIH JALAN", 1.4f);
-        return;
-    }
-    startServe(*customer);
+    if (!deliveryQueued(customer->id)) deliveryQueue_.push_back(customer->id);
 }
 
 void World::update(float dt) {
@@ -330,35 +337,13 @@ void World::update(float dt) {
         for (auto& customer : characters_) {
             if (customer.player) continue;
             if (customer.state == CustomerState::WaitingTable || customer.state == CustomerState::WalkingIn ||
-                customer.state == CustomerState::Seated ||
+                customer.state == CustomerState::Ordering || customer.state == CustomerState::Seated ||
                 customer.state == CustomerState::OrderReady)
                 beginLeaving(customer, true);
         }
     }
 
-    Character& staff = characters_.front();
-
-    // Staff finish a serve the moment they reach the customer.
-    if (servingCustomer_ >= 0) {
-        const Character* customer = findCharacter(servingCustomer_);
-        if (customer == nullptr || customer->state != CustomerState::OrderReady) {
-            servingCustomer_ = -1;
-            staff.target = staffHome_;
-            staff.moving = true;
-        } else if (glm::length(staff.position - servePoint_) <= kArriveRadius) {
-            finishServe();
-        }
-    }
-
-    if(!closing()&&progress_.autoServe&&!staffBusy()){
-        const Character* selected=nullptr;
-        for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::OrderReady&&(!selected||c.patience<selected->patience))selected=&c;
-        if(selected){startServe(*selected);autoService_=true;}
-    }
-    moveCharacter(staff, kStaffSpeed, dt);
-
     updateValet(dt);
-    updateKitchen();
     const int expired=parkingQueue_.tick(dt);
     if(expired>0){parkingLost_+=expired;setToast("ANTREAN PARKIR - PELANGGAN PERGI",2.f);}
     // Spawn new customers while there is room to seat them.
@@ -390,14 +375,18 @@ void World::update(float dt) {
         case CustomerState::WalkingIn: {
             const Table& table = tables_[static_cast<std::size_t>(customer.seat)];
             if (moveCharacter(customer, kCustomerSpeed, dt)) {
-                customer.state=CustomerState::Seated;
-                customer.patience=progression::trait(static_cast<int>(customer.npcStyle)).patience+(isRegular(customer)?progress_.regularBonus():0.f);customer.cookStarted=false;customer.cookLeft=dishCook(customer.dish);
+                customer.state = CustomerState::Ordering;
+                customer.orderOrBillLeft = kOrderSeconds;
                 customer.position = tableSpot(table.position);
                 customer.target = customer.position;
                 customer.heading = 3.14159265f;
             }
             break;
         }
+        case CustomerState::Ordering:
+            customer.orderOrBillLeft -= dt;
+            if (customer.orderOrBillLeft <= 0.f) takeOrder(customer);
+            break;
         case CustomerState::Seated: {
             if(customer.cookStarted)customer.cookLeft -= dt*progress_.cookRate()*progression::eventCookRate(currentEvent());
             customer.patience -= dt;
@@ -434,10 +423,15 @@ void World::update(float dt) {
         case CustomerState::Eating: {
             customer.eatLeft -= dt;
             if (customer.eatLeft <= 0.0f) {
-                beginLeaving(customer, false);
+                customer.state = CustomerState::PayingBill;
+                customer.orderOrBillLeft = kBillSeconds;
             }
             break;
         }
+        case CustomerState::PayingBill:
+            customer.orderOrBillLeft -= dt;
+            if (customer.orderOrBillLeft <= 0.f) settleBill(customer);
+            break;
         case CustomerState::RidingIn:
         case CustomerState::RidingOut:
             if(customer.driveStage<4){
@@ -482,6 +476,8 @@ void World::update(float dt) {
             break;
         }
     }
+    updateKitchen();
+    updateStaff(dt);
 
     // Release ownership only after the vehicle actually leaves the road.
     for(const auto& c:characters_)if(c.state==CustomerState::RidingOut&&c.driveStage==4)
@@ -491,13 +487,15 @@ void World::update(float dt) {
             (c.state==CustomerState::Leaving&&c.vehicleId<0&&!c.moving&&glm::length(c.position-c.target)<=kArriveRadius);
     }),characters_.end());
     if (!closing()) processParkingQueue();
-    else if (characters_.size() == 1 && vehicles_.empty()) {
-        result_=closingResult_;
+    else if (characters_.size() == 1 && vehicles_.empty() && dirtyTables() == 0) {
+        result_ = reputation_ > 0 && coins_ >= coinTarget_ ? ShiftResult::Won : ShiftResult::Lost;
         setToast(result_ == ShiftResult::Won ? "SHIFT BERHASIL!" : "SHIFT GAGAL!",4.f);
     } else if (closingLeft_ <= 0.f) {
         // Fail-safe only: a broken route must not trap the player forever.
         characters_.erase(characters_.begin()+1,characters_.end());
-        vehicles_.clear(); for (auto& table : tables_) table.guestId=-1;
+        vehicles_.clear();
+        for (auto& table : tables_) { table.guestId=-1; table.dirty=Tableware::None; }
+        cleaningTable_=-1;
         parkingClerk_=activeDriver_=servingCustomer_=cookingId_=-1;resetValet();
         result_=closingResult_;
         setToast("PENUTUPAN: BATAS WAKTU JALUR",4.f);
@@ -508,17 +506,16 @@ void World::beginClosing(ShiftResult result) {
     if (closing()) return;
     closingResult_=result; closingLeft_=90.f;
     parkingQueue_.clear(); servingCustomer_=-1;
-    characters_.front().target=staffHome_; characters_.front().moving=true;
+    deliveryQueue_.clear(); shiftPanel_=shift_ui::Panel::None;
     setToast("WARUNG TUTUP - PELANGGAN PULANG",4.f);
 }
 
 void World::startServe(const Character& customer) {
     autoService_=false;
     servingCustomer_ = customer.id;
-    servePoint_ = customer.position + glm::vec2{0.0f,0.85f};
 
     Character& staff = characters_.front();
-    staff.target = servePoint_;
+    staff.target = serviceSpot(tables_[customer.seat]);
     staff.moving = true;
 }
 
@@ -526,27 +523,127 @@ void World::finishServe() {
     Character* customer = findCharacter(servingCustomer_);
     if (customer != nullptr) {
         customer->state = CustomerState::Eating;
-        const auto& trait=progression::trait(static_cast<int>(customer->npcStyle));
-        int tip=progression::tip(trait,customer->patience,isRegular(*customer),static_cast<unsigned>(customer->id)+static_cast<unsigned>(day_)*4099u);
-        if(tip&&progress_.level()>=4)++tip;
-        const bool satisfied=customer->patience>=trait.patience*.40f;
-        customer->eatLeft=trait.eat;
-        customer->patience=trait.patience;
-        const int price=dishPrice(customer->dish);
-        coins_ += price;
-        economy_.sold(price,wallet_);
-        economy_.today.food+=tip;todayTips_+=tip;wallet_=std::min(economy::maxMoney,wallet_+tip);
-        if(autoService_){economy_.today.overhead+=2;wallet_=std::max(0,wallet_-2);}
-        const int oldLevel=progress_.level();progress_.servedGuest(static_cast<int>(customer->npcStyle),satisfied);economy_.specialUnlocked=progress_.special();
-        ++served_;
-        setToast(progress_.level()>oldLevel?"LEVEL USAHA NAIK!":("PESANAN +"+std::to_string(price)+" K"+(tip?" | TIP +"+std::to_string(tip):"")),2.f);
-        // The day continues until closing time even after reaching the target.
+        const int style = static_cast<int>(customer->npcStyle);
+        const auto& trait = progression::trait(style);
+        customer->mealTip = progression::tip(trait, customer->patience, isRegular(*customer),
+            static_cast<unsigned>(customer->id) + static_cast<unsigned>(day_) * 4099u);
+        if (customer->mealTip && progress_.level() >= 4) ++customer->mealTip;
+        customer->satisfiedWithService = customer->patience >= trait.patience * .40f;
+        customer->autoDelivered = autoService_;
+        customer->eatLeft = trait.eat;
     }
     servingCustomer_ = -1;
+}
 
+void World::takeOrder(Character& customer) {
+    const int dish = economy_.choose(static_cast<int>(customer.dish));
+    if (!economy_.consume(dish)) {
+        ++economy_.today.stockLost;
+        beginLeaving(customer, true);
+        setToast("MENU HABIS - PELANGGAN PULANG", 2.f);
+        return;
+    }
+    customer.dish = static_cast<Dish>(dish);
+    customer.kitchenTicket = nextKitchenTicket_++;
+    customer.patience = progression::trait(static_cast<int>(customer.npcStyle)).patience +
+                        (isRegular(customer) ? progress_.regularBonus() : 0.f);
+    customer.cookLeft = dishCook(customer.dish);
+    customer.cookStarted = false;
+    customer.state = CustomerState::Seated;
+}
+
+void World::settleBill(Character& customer) {
+    const int price = dishPrice(customer.dish);
+    const int tip = customer.mealTip;
+    coins_ += price;
+    economy_.sold(price, wallet_);
+    economy_.today.food += tip;
+    todayTips_ += tip;
+    wallet_ = std::min(economy::maxMoney, wallet_ + tip);
+    if (customer.autoDelivered) {
+        economy_.today.overhead += 2;
+        wallet_ = std::max(0, wallet_ - 2);
+    }
+    const int oldLevel = progress_.level();
+    progress_.servedGuest(static_cast<int>(customer.npcStyle), customer.satisfiedWithService);
+    economy_.specialUnlocked = progress_.special();
+    ++served_;
+    setToast(progress_.level() > oldLevel ? "LEVEL USAHA NAIK!" :
+             "BAYAR +" + std::to_string(price) + " K" + (tip ? " | TIP +" + std::to_string(tip) : ""), 2.f);
+    beginLeaving(customer, false);
+}
+
+int World::dirtyTables() const {
+    return static_cast<int>(std::count_if(tables_.begin(), tables_.end(), [](const Table& table) {
+        return table.dirty != Tableware::None;
+    }));
+}
+
+bool World::deliveryQueued(int customerId) const {
+    return servingCustomer_ == customerId ||
+           std::find(deliveryQueue_.begin(), deliveryQueue_.end(), customerId) != deliveryQueue_.end();
+}
+
+void World::updateStaff(float dt) {
     Character& staff = characters_.front();
+    if (servingCustomer_ >= 0) {
+        const Character* customer = findCharacter(servingCustomer_);
+        if (customer && customer->state == CustomerState::OrderReady) {
+            if (moveCharacter(staff, kStaffSpeed, dt)) finishServe();
+            return;
+        }
+        servingCustomer_ = -1;
+    }
+
+    if (cleaningTable_ >= 0) {
+        Table& table = tables_[cleaningTable_];
+        if (moveCharacter(staff, kStaffSpeed, dt)) {
+            faceHeading(staff, table.position - staff.position);
+            cleaningLeft_ = std::max(0.f, cleaningLeft_ - dt);
+            if (cleaningLeft_ == 0.f) {
+                table.dirty = Tableware::None;
+                cleaningTable_ = -1;
+            }
+        }
+        return;
+    }
+
+    // Finish the active job first. A dirty table takes priority over new trips.
+    for (int i = 0; i < static_cast<int>(tables_.size()); ++i) {
+        if (tables_[i].dirty != Tableware::None &&
+            (cleaningTable_ < 0 || tables_[i].dirtiedAt < tables_[cleaningTable_].dirtiedAt))
+            cleaningTable_ = i;
+    }
+    if (cleaningTable_ >= 0) {
+        staff.target = serviceSpot(tables_[cleaningTable_]);
+        staff.moving = true;
+        cleaningLeft_ = kCleanSeconds;
+        return;
+    }
+
+    while (!deliveryQueue_.empty()) {
+        const auto* customer = findCharacter(deliveryQueue_.front());
+        deliveryQueue_.pop_front();
+        if (customer && customer->state == CustomerState::OrderReady) {
+            startServe(*customer);
+            return;
+        }
+    }
+    if (!closing() && progress_.autoServe) {
+        const Character* selected = nullptr;
+        for (const auto& customer : characters_) {
+            if (!customer.player && customer.state == CustomerState::OrderReady &&
+                (!selected || customer.patience < selected->patience)) selected = &customer;
+        }
+        if (selected) {
+            startServe(*selected);
+            autoService_ = true;
+            return;
+        }
+    }
+
     staff.target = staffHome_;
-    staff.moving = true;
+    moveCharacter(staff, kStaffSpeed, dt);
 }
 
 void World::beginLeaving(Character& customer, bool angry) {
@@ -555,7 +652,13 @@ void World::beginLeaving(Character& customer, bool angry) {
     if (customer.seat >= 0 &&
         customer.seat < static_cast<int>(tables_.size())) {
         Table& table = tables_[static_cast<std::size_t>(customer.seat)];
-        if (table.guestId == customer.id) table.guestId = -1;
+        if (table.guestId == customer.id) {
+            table.guestId = -1;
+            if (!angry && customer.state == CustomerState::PayingBill) {
+                table.dirty = isDrink(customer.dish) ? Tableware::Cup : Tableware::Plate;
+                table.dirtiedAt = elapsed_;
+            }
+        }
     }
     customer.seat = -1;
     customer.leavingAngry = angry;
@@ -712,15 +815,16 @@ void World::updateKitchen(){
     int running=0;
     for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::Seated&&c.cookStarted){++running;if(cookingId_<0)cookingId_=c.id;}
     if(closing())return;
-    for(auto& c:characters_){
-        if(running>=progress_.stoves())break;
-        if(c.player||c.state!=CustomerState::Seated||c.cookStarted)continue;
-        const int dish=economy_.choose(static_cast<int>(c.dish));
-        if(dish<0||!economy_.consume(dish)){
-            ++economy_.today.stockLost;beginLeaving(c,true);setToast("BAHAN HABIS - PELANGGAN PULANG",2.f);continue;
+    while (running < progress_.stoves()) {
+        Character* next = nullptr;
+        for (auto& customer : characters_) {
+            if (!customer.player && customer.state == CustomerState::Seated && !customer.cookStarted &&
+                (!next || customer.kitchenTicket < next->kitchenTicket)) next = &customer;
         }
-        c.dish=static_cast<Dish>(dish);c.cookStarted=true;c.cookLeft=dishCook(c.dish);
-        if(cookingId_<0)cookingId_=c.id;++running;
+        if (!next) break;
+        next->cookStarted = true;
+        if (cookingId_ < 0) cookingId_ = next->id;
+        ++running;
     }
 }
 
@@ -765,13 +869,6 @@ void World::drive(Character& c,float dt){
 }
 
 
-bool World::staffReturning() const {
-    if (characters_.empty()) return false;
-    const Character& staff = characters_.front();
-    return servingCustomer_ < 0 && staff.moving &&
-           glm::length(staff.target - staffHome_) <= kArriveRadius;
-}
-
 const Character* World::findCharacter(int id) const {
     for (const Character& character : characters_) {
         if (character.id == id) return &character;
@@ -806,7 +903,8 @@ int World::customerAt(const glm::vec2& tilePoint, float radius) const {
 
 int World::freeTable() const {
     for (std::size_t i = 0; i < tables_.size(); ++i) {
-        if (tables_[i].guestId < 0) return static_cast<int>(i);
+        if (tables_[i].guestId < 0 && tables_[i].dirty == Tableware::None)
+            return static_cast<int>(i);
     }
     return -1;
 }
