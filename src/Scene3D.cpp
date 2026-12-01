@@ -741,10 +741,11 @@ void addParkingLot(Mesh& mesh) {
 }
 
 void addParkingAttendant(Mesh& mesh, const World& world) {
+    if(world.parkingWorkerInCar())return;
     addVoxelNpc(mesh, npc::tukang_parkir,
                 sizeof(npc::tukang_parkir)/sizeof(npc::Face),
-                tileToWorld(world.parkingAttendant(), 0.02f),
-                0.25f, world.elapsed()*5.0f, false, false, false, true);
+                tileToWorld(world.parkingAttendant(), world.parkingWorkerRiding()?.36f:.02f),
+                world.parkingWorkerHeading(), world.elapsed()*5.0f, world.parkingWorkerMoving(), world.parkingWorkerRiding(), false, true);
 }
 
 } // namespace
@@ -1101,11 +1102,14 @@ void Scene3D::buildEnvironment(const World& world) {
     // Potted plants mark the side of the building, outside the main walking path.
     planter(1.15f,12.f);planter(13.75f,9.3f);
     // Parking forecourt: true bays, separate approach lane, low curbs outside wheel path.
-    for(int i=0;i<l.slotCount();++i){auto p=map::slots[i];auto b=tileToWorld({p.x,p.z});addParkingBay(staticMesh_,b.x,b.z);box(p.x,.036f,p.z-1.16f,.58f,.025f,.065f,{.83f,.68f,.32f});}
+    for(int i=0;i<l.slotCount();++i){auto p=map::slots[i];auto b=tileToWorld({p.x,p.z});if(i==parking::carSlot){
+        for(float dx:{-.90f,.90f})box(p.x+dx,.043f,p.z,.025f,.004f,1.40f,{.94f,.82f,.54f},-1.f);
+        for(float dz:{-1.40f,1.40f})box(p.x,.043f,p.z+dz,.90f,.004f,.025f,{.94f,.82f,.54f},-1.f);
+        }else{addParkingBay(staticMesh_,b.x,b.z);box(p.x,.036f,p.z-1.16f,.58f,.025f,.065f,{.83f,.68f,.32f});}}
     auto b=tileToWorld({16,15.9f});addParkingBooth(staticMesh_,b.x,b.z);
     sign(16,1.66f,16.62f,"PARKIR",6,.041f,green);
-    // Painted waiting lane, not an actual physical queue yet.
-    for(int i=0;i<3;++i){float x=17.5f+i*1.4f;for(float z:{18.0f,19.10f})box(x,.043f,z,.55f,.002f,.025f,{.70f,.66f,.48f},-1.f);}
+    // Three visual waiting positions outside the shared vehicle lane.
+    for(int i=0;i<3;++i){float x=17.5f+i*1.4f;for(float z:{17.15f,19.45f})box(x,.043f,z,.64f,.002f,.025f,{.70f,.66f,.48f},-1.f);}
     for(auto p:{map::Point{.45f,6},map::Point{.45f,17.2f},map::Point{23.6f,2},map::Point{.45f,2}}){auto a=tileToWorld({p.x,p.z});addTree(staticMesh_,a.x,a.z,.60f);}
     // Background verge is outside the navigable plots.
     for(float z=1.5f;z<19;z+=1.8f)shrub(.40f,z,.7f);
@@ -1144,15 +1148,32 @@ void Scene3D::buildDynamic(const World& world) {
         }
     }
 
-    // Build bikes from the existing V1.2 asset and rotate their complete geometry.
+
+    // WARVA compact voxel car: dimensions fit dedicated bay 2.
+    auto compactCar=[&](const glm::vec3& origin){
+        auto b=[&](float x,float y,float z,float hx,float hy,float hz,glm::vec3 c){addBox(dynamicMesh_,origin+glm::vec3{x,y,z},{hx,hy,hz},c);};
+        const glm::vec3 paint{.27f,.54f,.63f}, dark{.12f,.17f,.19f}, glass{.30f,.43f,.46f}, rubber{.10f,.10f,.11f};
+        b(0,.37f,0,.59f,.20f,1.00f,paint);b(0,.67f,-.10f,.49f,.15f,.53f,glass);b(0,.84f,-.10f,.52f,.055f,.56f,paint);
+        b(0,.56f,.75f,.55f,.05f,.23f,paint);b(0,.27f,1.01f,.56f,.075f,.045f,dark);b(0,.27f,-1.01f,.56f,.075f,.045f,dark);
+        for(float x:{-.45f,.45f}){b(x,.41f,1.005f,.12f,.07f,.035f,{.98f,.87f,.55f});b(x,.41f,-1.005f,.12f,.07f,.035f,{.83f,.20f,.14f});}
+        for(float x:{-.53f,.53f})for(float z:{-.64f,.64f}){b(x,.19f,z,.12f,.19f,.19f,rubber);b(x,.19f,z,.126f,.09f,.09f,{.59f,.61f,.60f});}
+    };
+    // Queue display is a staging area, not a reservation or a simulated road lane.
+    for(int i=0;i<world.parkingWaiting();++i){
+        auto q=tileToWorld({parking::queueX(world.queuedSpot(i)),parking::queueZ},.055f);
+        if(world.queuedCar(i))compactCar(q);else addMotorcycle(dynamicMesh_,q);
+    }
+
+    // Build bikes and cars with heading rotation.
     for(const auto& v:world.vehicles()){
         const auto base=tileToWorld(v.position,.055f);
-        const std::size_t first=dynamicMesh_.vertices.size();addMotorcycle(dynamicMesh_,{0,0,0});
-        for(std::size_t i=first;i<dynamicMesh_.vertices.size();++i){auto& vert=dynamicMesh_.vertices[i];vert.position=base+rotateY(vert.position,v.heading+3.14159265f);vert.normal=rotateY(vert.normal,v.heading+3.14159265f);}
+        const std::size_t first=dynamicMesh_.vertices.size();if(v.car)compactCar({0,0,0});else addMotorcycle(dynamicMesh_,{0,0,0});
+        for(std::size_t i=first;i<dynamicMesh_.vertices.size();++i){auto& vert=dynamicMesh_.vertices[i];const float yaw=v.heading+(v.car?0.f:3.14159265f);vert.position=base+rotateY(vert.position,yaw);vert.normal=rotateY(vert.normal,yaw);}
     }
     for (const Character& character : world.characters()) {
         if(character.player)continue;
         if(character.state==CustomerState::RidingIn||character.state==CustomerState::RidingOut){
+            if(character.car)continue;
             // Seated rider mesh is reused; elevate it to the motorcycle seat.
             const npc::Face* model=npc::anak_motor;std::size_t count=sizeof(npc::anak_motor)/sizeof(npc::Face);
             switch(character.npcStyle){
@@ -1168,6 +1189,31 @@ void Scene3D::buildDynamic(const World& world) {
         }else addCharacter(dynamicMesh_,world,character);
     }
 
+    if(world.buildActive()){
+        const auto& l=world.layout();
+        const float north=l.moreDining?3.f:8.f;
+        const glm::vec3 grid{.36f,.45f,.36f};
+        // World-space grid, depth-tested below furniture, on top of paving.
+        for(float x=2.f;x<=12.5f;x+=.5f)
+            addBox(dynamicMesh_,tileToWorld({x,(north+16.5f)*.5f},.035f),{.012f,.004f,(16.5f-north)*.5f},grid);
+        for(float z=north;z<=16.5f;z+=.5f)
+            addBox(dynamicMesh_,tileToWorld({7.25f,z},.035f),{5.25f,.004f,.012f},grid);
+        auto outline=[&](map::Point p,glm::vec3 color){
+            constexpr float r=1.22f,w=.035f;
+            for(float side:{-1.f,1.f}){
+                addBox(dynamicMesh_,tileToWorld({p.x+side*r,p.z},.055f),{w,.012f,r},color);
+                addBox(dynamicMesh_,tileToWorld({p.x,p.z+side*r},.055f),{r,.012f,w},color);
+            }
+        };
+        const int i=world.buildSelection();
+        if(i>=0&&i<l.tableCount())outline(l.furniture[i],{1.f,.73f,.22f});
+        if(world.buildPreviewShown()){
+            auto p=world.buildPreviewPoint();const bool valid=world.buildPreviewError().empty();
+            outline(p,valid?glm::vec3{.22f,.92f,.38f}:glm::vec3{1.f,.20f,.15f});
+            bool same=i>=0&&i<l.tableCount()&&std::hypot(p.x-l.furniture[i].x,p.z-l.furniture[i].z)<.15f;
+            if(valid&&!same){Table ghost;ghost.position={p.x,p.z};addTable(dynamicMesh_,ghost,nullptr);}
+        }
+    }
     addParkingAttendant(dynamicMesh_, world);
 }
 

@@ -3,6 +3,7 @@
 #include "Camera.h"
 #include "Iso.h"
 #include "ModularMap.h"
+#include "Economy.h"
 #include "ParkingQueue.h"
 
 #include <glm/glm.hpp>
@@ -31,6 +32,8 @@ enum class ShiftResult {
 };
 
 enum class CustomerState {
+    ParkingHandoff, // customer waits while attendant parks the vehicle
+    WaitingTable,
     RidingIn,  // motorcycle drives in from the street; rider still on it
     WalkingIn,
     Seated,
@@ -82,6 +85,10 @@ struct Character {
     glm::vec2 routeTarget{-100.f};
     int slot = -1;
     int driveStage = 0;
+    int queueIndex=-1;
+    bool cookStarted=false;
+    bool car = false;
+    int parkingFee = 2;
 };
 
 enum class VehicleState {
@@ -93,6 +100,7 @@ enum class VehicleState {
 struct Vehicle {
     int id = 0;
     int slot = -1;
+    bool car = false;
     glm::vec2 position{0.0f}; // tile coordinates
     glm::vec2 target{0.0f};
     VehicleState state = VehicleState::DrivingIn;
@@ -146,6 +154,27 @@ public:
     // the player starts the game from the main menu.
     void restart();
     void newGame();
+    const economy::State& inventory() const{return economy_;}
+    economy::Report dailyReport() const{return economy_.report();}
+    bool supplierOpen() const{return supplierOpen_;}
+    void openSupplier();
+    void closeSupplier(){supplierOpen_=false;buildMessage_="PERSIAPAN WARUNG";}
+    bool canOpenBusiness() const{return !supplierOpen_&&economy_.availableMenus()>0;}
+    void warnNoStock(){buildMessage_="STOK HABIS - BELI BAHAN DI SUPPLIER";}
+    bool saveBusiness(bool nextDay=false) const;
+    void checkpointNextDay(){if(!saveBusiness(true))setToast("GAGAL SIMPAN - COBA R",4.f);}
+    bool hasBusinessSave() const;
+    bool loadBusiness();
+    void beginBuild();
+    void endBuild();
+    bool buildActive() const{return buildActive_;}
+    void buildClick(float x,float y);
+    void buildPointer(float x,float y,bool down,bool clicked);
+    bool buildPreviewShown() const{return previewShown_;}
+    map::Point buildPreviewPoint() const{return previewPoint_;}
+    const std::string& buildPreviewError() const{return previewError_;}
+    int buildSelection() const{return buildSelection_;}
+    const std::string& buildMessage() const{return buildMessage_;}
     bool expand(bool parking);
     int day() const { return day_; }
     int wallet() const { return wallet_; }
@@ -189,7 +218,14 @@ public:
     // Simplified shift state used by the HUD.
     ShiftResult result() const { return result_; }
     bool closing() const { return closingResult_ != ShiftResult::Playing && result_ == ShiftResult::Playing; }
-    int parkingIncome() const { return parkingPaid_ * 2000; }
+    int parkingIncome() const { return economy_.today.parking * 1000; }
+    int parkingRate(bool car)const{return car?economy_.carRate:economy_.motorRate;}
+    int parkingCars()const{int n=0;for(const auto& v:vehicles_)n+=v.car;return n;}
+    int parkingMotors()const{return parkingUsed()-parkingCars();}
+    int motorCapacity()const{return layout_.moreParking?3:2;}
+    int parkingDialogFee()const{return parkingDialogFee_;}
+    bool queuedCar(int i)const{auto* c=parkingQueue_.at(static_cast<std::size_t>(i));return c&&c->car;}
+    void cycleParkingRate(bool car);
     float timeLeft() const { return timeLeft_; }
     float shiftLength() const { return shiftLength_; }
     int coins() const { return coins_; }
@@ -209,7 +245,15 @@ public:
     float toastTimer() const { return toastTimer_; }
 
     // Parking attendant: customers say "MAS 2 RIBU MAS" here on their way out.
-    const glm::vec2& parkingAttendant() const { return parkingAttendant_; }
+    const glm::vec2& parkingAttendant() const { return valetWorker_.position; }
+    float parkingWorkerHeading()const{return valetWorker_.heading;}
+    bool parkingWorkerMoving()const{return valetPhase_==1||valetPhase_==3;}
+    bool parkingWorkerRiding()const{return valetPhase_==2;}
+    bool parkingWorkerInCar()const{const auto* c=findCharacter(valetCustomer_);return valetPhase_==2&&c&&c->car;}
+    const char* parkingWorkerStatus()const{return valetPhase_==1?"AMBIL KENDARAAN":valetPhase_==2?"MEMARKIR":valetPhase_==3?"KEMBALI KE POS":parkingClerk_>=0?"LAYANI BAYAR":"SIAGA";}
+    int queuedSpot(int i)const{auto* c=parkingQueue_.at(static_cast<std::size_t>(i));return c?c->queueIndex:i;}
+    const Character* cookingOrder()const{return cookingId_>=0?findCharacter(cookingId_):nullptr;}
+    int kitchenWaiting()const{int n=0;for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::Seated&&!c.cookStarted)++n;return n;}
     float parkingDialogTimer() const { return parkingDialogTimer_; }
 
     // Returns drawables sorted by foot screen Y, then layer, then id. Kept for
@@ -236,12 +280,34 @@ private:
     float nextSpawnDelay();
 
     void drive(Character& customer, float dt);
-    int freeParkingSlot() const;
+    int freeParkingSlot(bool car=false) const;
     void processParkingQueue();
     ParkingQueue<Character> parkingQueue_;
     bool allowParkingQueue_ = true;
     int parkingPaid_ = 0, parkingClerk_ = -1;
     map::Layout layout_;
+    economy::State economy_;
+    int parkingDialogFee_=2;
+    Character valetWorker_{};
+    int valetPhase_=0,valetStage_=0,valetCustomer_=-1,valetQueueIndex_=-1,cookingId_=-1;
+    void resetValet();
+    void updateValet(float dt);
+    void updateKitchen();
+    bool supplierOpen_=false;
+    void supplierClick(float x,float y);
+    bool buildActive_=false;
+    int buildSelection_=-1;
+    std::string buildMessage_;
+    void syncFurniture();
+    void buildPlace(map::Point p);
+    bool buildGround(float x,float y,map::Point& p) const;
+    int buildTableAt(float x,float y) const;
+    Camera buildPreviousCamera_;
+    bool previewShown_=false, dragging_=false;
+    int previewSelection_=-1;
+    float dragX_=0, dragY_=0;
+    map::Point previewPoint_{};
+    std::string previewError_;
     int layoutRevision_ = 0, day_ = 0, wallet_ = 0, parkingLost_ = 0, activeDriver_ = -1;
     bool parkingFocus_ = false;
     Camera camera_;

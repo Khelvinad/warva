@@ -5,7 +5,7 @@
 
 namespace warva {
 
-enum class Page { Shift, Title, Credits, Settings, CharacterSelect, Introduction, Guide, Pause };
+enum class Page { Shift, Title, Credits, Settings, CharacterSelect, Introduction, Guide, Pause, Build };
 
 struct Introduction {
     enum class Beat { Welcome, Name, Assignment, Ready };

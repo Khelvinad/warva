@@ -28,7 +28,7 @@ public:
     void render(const World& world, const PlayerProfile& profile,
                 const Introduction& introduction, int framebufferWidth,
                 int framebufferHeight, Page page, float uiTime, int menuHover,
-                bool fullscreen, bool animated);
+                bool fullscreen, bool animated, bool canContinue);
 
 private:
     struct Vertex {
@@ -63,11 +63,12 @@ private:
     void drawWorldLabels(const World& world);
     void drawHud(const World& world, const PlayerProfile& profile);
     void drawIntroduction(int choice, const Introduction& introduction);
+    void drawBuild(const World& world);
     void drawCharacterModel(int choice, float cx, float footY, float scale,
                             float yaw, float time, bool walking);
     void drawCharacterSelect(int selected, float time, bool animated);
     void drawTitlePage(Page page, float time, int hovered, bool fullscreen,
-                       bool animated);
+                       bool animated, bool canContinue);
 
     void drawTable(const World& world, const glm::vec2& foot, int variant);
     void drawCounter(const World& world, const glm::vec2& foot);

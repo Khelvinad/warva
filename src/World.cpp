@@ -1,4 +1,6 @@
 #include "World.h"
+#include "TycoonSave.h"
+#include "TycoonUI.h"
 
 #include "Input.h"
 
@@ -31,9 +33,11 @@ void faceHeading(Character& character, const glm::vec2& delta) {
 World::World() { restart(); }
 
 void World::restart() {
-    ++day_; ++layoutRevision_; elapsed_=0; introTimer_=0;
+    buildActive_=false; supplierOpen_=false; ++day_; ++layoutRevision_; elapsed_=0; introTimer_=0;
+    if(economy_.today.day!=0&&economy_.today.day!=day_)economy_=economy_.checkpoint(true);
+    economy_.startDay(day_);
     characters_.clear(); tables_.clear(); props_.clear(); vehicles_.clear();
-    parkingQueue_.clear(); parkingClerk_=-1; parkingPaid_=0;
+    parkingQueue_.clear(); parkingClerk_=-1; parkingPaid_=0; cookingId_=-1; resetValet();
     closingResult_=ShiftResult::Playing; closingLeft_=0.f;
     result_=ShiftResult::Playing; timeLeft_=shiftLength_; coins_=0; reputation_=kMaxReputation;
     served_=lostCustomers_=parkingLost_=0; activeDriver_=-1; spawnTimer_=1.5f; hoveredCustomer_=servingCustomer_=-1;
@@ -41,10 +45,10 @@ void World::restart() {
     parkingFocus_=true; toggleCamera();
     Character staff; staff.id=nextId_++; staff.player=true; staff.position=staff.target=staffHome_;
     characters_.push_back(staff);
-    for(int i=0;i<layout_.tableCount();++i) tables_.push_back({{map::tables[i].x,map::tables[i].z},-1});
+    for(auto p:layout_.furniture) tables_.push_back({{p.x,p.z},-1});
 }
 
-void World::newGame(){layout_={};day_=wallet_=nextId_=0;allowParkingQueue_=true;rng_.seed(20240501u);restart();}
+void World::newGame(){layout_={};economy_={};day_=nextId_=0;wallet_=economy::initialCash;allowParkingQueue_=true;rng_.seed(20240501u);restart();}
 
 bool World::expand(bool parking){
     if(result_==ShiftResult::Playing)return false;
@@ -52,7 +56,148 @@ bool World::expand(bool parking){
     const int cost=parking?map::parkingPrice:map::diningPrice;
     if(flag){setToast("LAHAN SUDAH DIMILIKI");return false;}
     if(wallet_<cost){setToast("SALDO BELUM CUKUP");return false;}
-    wallet_-=cost;flag=true;setToast("LAHAN DIBELI - AKTIF BESOK");return true;
+    wallet_-=cost;flag=true;
+    if(!saveBusiness(true)){wallet_+=cost;flag=false;setToast("GAGAL SIMPAN - BATAL");return false;}
+    setToast("LAHAN DIBELI - AKTIF BESOK");return true;
+}
+
+
+bool World::saveBusiness(bool nextDay) const {
+    return tycoon::write({layout_,day_+(nextDay?1:0),wallet_,playerChoice_,allowParkingQueue_,economy_.checkpoint(nextDay)});
+}
+bool World::hasBusinessSave() const { tycoon::Save s;return tycoon::read(s); }
+bool World::loadBusiness(){
+    tycoon::Save s;if(!tycoon::read(s))return false;
+    layout_=s.layout;economy_=s.inventory;day_=s.day-1;wallet_=s.wallet;playerChoice_=s.choice;allowParkingQueue_=s.queue;
+    nextId_=0;rng_.seed(20240501u+static_cast<unsigned>(s.day));restart();return true;
+}
+void World::beginBuild(){
+    supplierOpen_=false;
+    if(!buildActive_)buildPreviousCamera_=camera_;
+    camera_.target={.5f,0,-3.5f};camera_.eye=camera_.target+glm::vec3{8,26,13};
+    buildActive_=true;buildSelection_=-1;previewShown_=false;dragging_=false;buildMessage_=saveBusiness()?"PERSIAPAN - PROGRES TERSIMPAN":"GAGAL SIMPAN - CEK FOLDER DATA";}
+void World::endBuild(){
+    supplierOpen_=false;
+    if(buildActive_)camera_=buildPreviousCamera_;
+    buildActive_=false;previewShown_=false;dragging_=false;buildSelection_=-1;
+}
+bool World::buildGround(float x,float y,map::Point& p) const {
+    if(!build_ui::onMap(x,y))return false;
+    glm::vec2 ground{0.f};
+    if(!camera_.groundPoint({x,y},aspect(),ground))return false;
+    float tx=ground.x+kGridCenter,tz=ground.y+kGridCenter;
+    if(!std::isfinite(tx)||!std::isfinite(tz)||tx<0||tz<0||tx>map::size||tz>map::size)return false;
+    p={std::round(tx*2.f)*.5f,std::round(tz*2.f)*.5f};return true;
+}
+int World::buildTableAt(float x,float y) const {
+    if(!build_ui::onMap(x,y))return -1;
+    // Project the actual 3D tabletop, not its ground-level footprint.
+    int hit=-1;float best=1e9f;
+    for(int i=0;i<layout_.tableCount();++i){
+        auto p=layout_.furniture[i];
+        auto center=camera_.project(tileToWorld({p.x,p.z},.815f),aspect());
+        const glm::vec2 corners[]={camera_.project(tileToWorld({p.x-.60f,p.z-.60f},.815f),aspect()),
+          camera_.project(tileToWorld({p.x+.60f,p.z-.60f},.815f),aspect()),
+          camera_.project(tileToWorld({p.x+.60f,p.z+.60f},.815f),aspect()),
+          camera_.project(tileToWorld({p.x-.60f,p.z+.60f},.815f),aspect())};
+        bool pos=false,neg=false;
+        for(int j=0;j<4;++j){auto a=corners[j],b=corners[(j+1)%4];float dx=b.x-a.x,dy=b.y-a.y;
+            float cross=dx*(y-a.y)-dy*(x-a.x),tol=4.f*std::hypot(dx,dy);
+            pos|=cross>tol;neg|=cross< -tol;}
+        if(pos&&neg)continue;
+        float distance=std::hypot(x-center.x,y-center.y);if(distance<best){best=distance;hit=i;}
+    }
+    return hit;
+}
+
+void World::syncFurniture(){
+    tables_.clear();for(auto p:layout_.furniture)tables_.push_back({{p.x,p.z},-1});++layoutRevision_;
+}
+void World::buildPlace(map::Point p){
+    if(buildSelection_==-1)return;
+    auto candidate=layout_;const bool buying=buildSelection_==-2;
+    if(buying){if(wallet_<tycoon::buyPrice||candidate.tableCount()>=candidate.tableCapacity()){buildMessage_="SALDO / KAPASITAS TIDAK CUKUP";return;}candidate.furniture.push_back(p);}
+    else if(buildSelection_>=0&&buildSelection_<candidate.tableCount())candidate.furniture[buildSelection_]=p;else return;
+    if(const char* error=tycoon::layoutError(candidate)){buildMessage_=error;return;}
+    auto before=layout_;int money=wallet_;layout_=candidate;if(buying)wallet_-=tycoon::buyPrice;
+    if(!saveBusiness()){layout_=before;wallet_=money;buildMessage_="GAGAL SIMPAN - PERUBAHAN DIBATALKAN";return;}
+    syncFurniture();buildSelection_=-1;buildMessage_=buying?"MEJA DIBELI - TERSIMPAN":"MEJA DIPINDAH - TERSIMPAN";
+}
+void World::buildClick(float x,float y){
+    if(!buildActive_)return;
+    using namespace build_ui;
+    previewShown_=false;
+    if(button(x,y,buyY)){
+        if(layout_.tableCount()>=layout_.tableCapacity()){buildMessage_="KAPASITAS PENUH - PERLU LAHAN";return;}
+        if(wallet_<tycoon::buyPrice){buildMessage_="SALDO BELUM CUKUP";return;}
+        buildSelection_=-2;buildMessage_="PILIH POSISI HIJAU UNTUK MEJA BARU";return;
+    }
+    if(button(x,y,sellY)){
+        if(buildSelection_<0||buildSelection_>=layout_.tableCount()){buildMessage_="PILIH MEJA DAHULU";return;}
+        if(layout_.tableCount()<=1){buildMessage_="MINIMAL SATU MEJA";return;}
+        auto candidate=layout_;candidate.furniture.erase(candidate.furniture.begin()+buildSelection_);
+        if(const char* error=tycoon::layoutError(candidate)){buildMessage_=error;return;}
+        auto before=layout_;int money=wallet_;layout_=candidate;wallet_+=tycoon::sellPrice;
+        if(!saveBusiness()){layout_=before;wallet_=money;buildMessage_="GAGAL SIMPAN - PERUBAHAN DIBATALKAN";return;}
+        syncFurniture();buildSelection_=-1;buildMessage_="MEJA TERJUAL +12 KOIN";return;
+    }
+    if(button(x,y,cancelY)){buildSelection_=-1;buildMessage_="PILIH MEJA ATAU BELI";return;}
+    if(!onMap(x,y))return;
+    int hit=buildTableAt(x,y);
+    if(hit>=0&&buildSelection_!=-2){buildSelection_=hit;buildMessage_="GESER MEJA ATAU KLIK POSISI HIJAU";return;}
+    if(buildSelection_==-1){buildMessage_="PILIH MEJA ATAU BELI";return;}
+    map::Point p;if(buildGround(x,y,p))buildPlace(p);else buildMessage_="PILIH LANTAI WARUNG";
+}
+void World::buildPointer(float x,float y,bool down,bool clicked){
+    if(!buildActive_)return;
+    if(supplierOpen_){if(clicked)supplierClick(x,y);return;}
+    if(clicked&&build_ui::button(x,y,394)){openSupplier();return;}
+    if(clicked&&build_ui::inside(x,y,920,478,1256,514)){cycleParkingRate(false);return;}
+    if(clicked&&build_ui::inside(x,y,920,520,1256,556)){cycleParkingRate(true);return;}
+    using namespace build_ui;
+    if(clicked){
+        dragging_=buildTableAt(x,y)>=0&&buildSelection_!=-2;
+        dragX_=x;dragY_=y;buildClick(x,y);
+    }
+    if(dragging_&&!down){
+        dragging_=false;
+        map::Point p;if(std::hypot(x-dragX_,y-dragY_)>8.f&&buildGround(x,y,p)){buildPlace(p);previewShown_=false;}
+    }
+    if(buildSelection_==-1||!onMap(x,y)){previewShown_=false;return;}
+    map::Point p;if(!buildGround(x,y,p)){previewShown_=false;return;}
+    if(previewShown_&&previewSelection_==buildSelection_&&p.x==previewPoint_.x&&p.z==previewPoint_.z)return;
+    previewShown_=true;previewPoint_=p;previewSelection_=buildSelection_;
+    auto candidate=layout_;
+    if(buildSelection_==-2){if(wallet_<tycoon::buyPrice||candidate.tableCount()>=candidate.tableCapacity()){previewError_="SALDO / KAPASITAS TIDAK CUKUP";return;}candidate.furniture.push_back(p);}
+    else if(buildSelection_>=0&&buildSelection_<candidate.tableCount())candidate.furniture[buildSelection_]=p;else{previewShown_=false;return;}
+    const char* error=tycoon::layoutError(candidate);previewError_=error?error:"";
+}
+
+
+void World::openSupplier(){
+    if(!buildActive_)return;
+    supplierOpen_=true;buildSelection_=-1;previewShown_=false;dragging_=false;
+    buildMessage_="BELI STOK SATUAN ATAU PAKET 5";
+}
+void World::supplierClick(float x,float y){
+    using namespace build_ui;
+    if(!supplierOpen_||!buildActive_)return;
+    if(inside(x,y,930,604,1100,650)){closeSupplier();return;}
+    if(inside(x,y,930,550,1100,592)&&economy_.aidRecipe(wallet_)>=0){
+        auto before=economy_;economy_.aid(wallet_);
+        if(!saveBusiness()){economy_=before;buildMessage_="GAGAL SIMPAN - BANTUAN BATAL";return;}
+        buildMessage_="BANTUAN: BAHAN UNTUK SATU MENU";return;
+    }
+    for(int i=0;i<economy::count;++i){
+        float y0=158+i*54.f;int qty=0;
+        if(inside(x,y,765,y0,910,y0+42))qty=1;
+        if(inside(x,y,930,y0,1100,y0+42))qty=5;
+        if(!qty)continue;
+        auto before=economy_;int money=wallet_;
+        if(!economy_.buy(i,qty,wallet_)){buildMessage_="SALDO TIDAK CUKUP / STOK PENUH";return;}
+        if(!saveBusiness()){economy_=before;wallet_=money;buildMessage_="GAGAL SIMPAN - PEMBELIAN BATAL";return;}
+        buildMessage_=std::string(economy::names[i])+" +"+std::to_string(qty)+" - TERSIMPAN";return;
+    }
 }
 
 void World::toggleCamera(){
@@ -78,6 +223,7 @@ void World::handleInput(Input& input) {
         input.consumeClick(); hoveredCustomer_=-1; hoveredTable_=-1;
         hoverValid_=hoverBlocked_=false; return;
     }
+    if(inside(24,122,404,260)){hoveredCustomer_=-1;hoveredTable_=-1;hoverValid_=hoverBlocked_=false;input.consumeClick();return;}
     // UI clicks are consumed here, never propagated to customer picking.
     if(inside(440,20,840,150)){
         hoveredCustomer_=-1;hoveredTable_=-1;hoverValid_=hoverBlocked_=false;
@@ -161,7 +307,7 @@ void World::update(float dt) {
         // Unserved guests leave without reputation penalty or parking fee.
         for (auto& customer : characters_) {
             if (customer.player) continue;
-            if (customer.state == CustomerState::WalkingIn ||
+            if (customer.state == CustomerState::WaitingTable || customer.state == CustomerState::WalkingIn ||
                 customer.state == CustomerState::Seated ||
                 customer.state == CustomerState::OrderReady)
                 beginLeaving(customer, true);
@@ -184,12 +330,16 @@ void World::update(float dt) {
 
     moveCharacter(staff, kStaffSpeed, dt);
 
+    updateValet(dt);
+    updateKitchen();
     const int expired=parkingQueue_.tick(dt);
     if(expired>0){parkingLost_+=expired;setToast("ANTREAN PARKIR - PELANGGAN PERGI",2.f);}
     // Spawn new customers while there is room to seat them.
     spawnTimer_ -= dt;
     if (!closing() && spawnTimer_ <= 0.0f) {
-        if (freeTable() >= 0) {
+        if(economy_.availableMenus()==0){
+            spawnTimer_=4.f;setToast("STOK HABIS - TUNGGU SHIFT BERAKHIR",2.f);
+        } else if (freeTable() >= 0 && std::none_of(characters_.begin(),characters_.end(),[](const Character& c){return c.state==CustomerState::WaitingTable;})) {
             spawnCustomer();
             spawnTimer_ = nextSpawnDelay();
         } else {
@@ -202,12 +352,19 @@ void World::update(float dt) {
         if (customer.player) continue;
 
         switch (customer.state) {
+        case CustomerState::ParkingHandoff:
+            break; // attendant is moving the vehicle; customer waits off the lane
+        case CustomerState::WaitingTable: {
+            const int seat=freeTable();
+            if(seat>=0){customer.seat=seat;tables_[seat].guestId=customer.id;customer.state=CustomerState::WalkingIn;customer.target=tableSpot(tables_[seat].position);customer.moving=true;}
+            else {moveCharacter(customer,kCustomerSpeed,dt);customer.patience-=dt;if(customer.patience<=0.f){++lostCustomers_;beginLeaving(customer,true);setToast("MEJA PENUH - PELANGGAN PULANG",2.f);}}
+            break;
+        }
         case CustomerState::WalkingIn: {
             const Table& table = tables_[static_cast<std::size_t>(customer.seat)];
             if (moveCharacter(customer, kCustomerSpeed, dt)) {
-                customer.state = CustomerState::Seated;
-                customer.patience = kPatience;
-                customer.cookLeft = dishCook(customer.dish);
+                customer.state=CustomerState::Seated;
+                customer.patience=kPatience;customer.cookStarted=false;customer.cookLeft=dishCook(customer.dish);
                 customer.position = tableSpot(table.position);
                 customer.target = customer.position;
                 customer.heading = 3.14159265f;
@@ -215,7 +372,7 @@ void World::update(float dt) {
             break;
         }
         case CustomerState::Seated: {
-            customer.cookLeft -= dt;
+            if(customer.cookStarted)customer.cookLeft -= dt;
             customer.patience -= dt;
             if (customer.patience <= 0.0f) {
                 reputation_ = std::max(0, reputation_ - 1);
@@ -226,7 +383,8 @@ void World::update(float dt) {
                     beginClosing(ShiftResult::Lost);
                     setToast("REPUTASI HABIS", 4.0f);
                 }
-            } else if (customer.cookLeft <= 0.0f) {
+            } else if (customer.cookStarted && customer.cookLeft <= 0.0f) {
+                if(cookingId_==customer.id)cookingId_=-1;
                 customer.cookLeft = 0.0f;
                 customer.state = CustomerState::OrderReady;
             }
@@ -274,15 +432,15 @@ void World::update(float dt) {
                 if(parkingClerk_==customer.id){
                     if(moveCharacter(customer,kCustomerSpeed,dt)){
                         customer.parkingVisit=true;customer.parkingWait=kParkingWait;
-                        parkingDialogTimer_=kParkingDialog;
+                        parkingDialogTimer_=kParkingDialog;parkingDialogFee_=customer.parkingFee;
                     }
-                }else if(moveCharacter(customer,kCustomerSpeed,dt)&&parkingClerk_==-1){
+                }else if(moveCharacter(customer,kCustomerSpeed,dt)&&parkingClerk_==-1&&valetPhase_==0){
                     parkingClerk_=customer.id;customer.target={map::pay.x,map::pay.z};
                 }
             }else if(customer.parkingWait>0){
                 customer.parkingWait-=dt;
                 if(customer.parkingWait<=0){
-                    if (!customer.leavingAngry) ++parkingPaid_;
+                    if (!customer.leavingAngry) {++parkingPaid_;economy_.paidParking(wallet_,customer.parkingFee);}
                     if(parkingClerk_==customer.id)parkingClerk_=-1;
                     customer.state=CustomerState::Mounting;
                     customer.target=customer.vehicleSpot+glm::vec2{0,1.3f};
@@ -313,7 +471,7 @@ void World::update(float dt) {
         // Fail-safe only: a broken route must not trap the player forever.
         characters_.erase(characters_.begin()+1,characters_.end());
         vehicles_.clear(); for (auto& table : tables_) table.guestId=-1;
-        parkingClerk_=activeDriver_=servingCustomer_=-1;
+        parkingClerk_=activeDriver_=servingCustomer_=cookingId_=-1;resetValet();
         result_=closingResult_;
         setToast("PENUTUPAN: BATAS WAKTU JALUR",4.f);
     }
@@ -344,7 +502,7 @@ void World::finishServe() {
         customer->patience = kPatience;
         const int price=dishPrice(customer->dish);
         coins_ += price;
-        wallet_ += price;
+        economy_.sold(price,wallet_);
         ++served_;
         setToast("PESANAN DIANTAR  +" + std::to_string(price) + " KOIN", 2.0f);
         // The day continues until closing time even after reaching the target.
@@ -357,6 +515,7 @@ void World::finishServe() {
 }
 
 void World::beginLeaving(Character& customer, bool angry) {
+    if(cookingId_==customer.id)cookingId_=-1;
     if (customer.seat >= 0 &&
         customer.seat < static_cast<int>(tables_.size())) {
         Table& table = tables_[static_cast<std::size_t>(customer.seat)];
@@ -404,10 +563,18 @@ void World::spawnCustomer() {
     const bool ghost=customer.npcStyle==NpcStyle::Pocong||customer.npcStyle==NpcStyle::Kuntilanak;
     const bool motor=!ghost&&(customer.npcStyle==NpcStyle::AnakMotor||customer.npcStyle==NpcStyle::Ojol||visualRoll%3!=0);
     if(motor){
+        customer.car=layout_.moreParking&&visualRoll%5u==0u&&customer.npcStyle!=NpcStyle::AnakMotor&&customer.npcStyle!=NpcStyle::Ojol;
+        customer.parkingFee=parkingRate(customer.car);
+        if(parking::refuses(customer.parkingFee,customer.car,static_cast<unsigned>(customer.id))){++parkingLost_;setToast("TARIF MAHAL - PELANGGAN BATAL",2.f);return;}
         // A new arrival is queued before a bay or table is reserved.
-        const bool full=freeParkingSlot()<0;
+        const bool full=freeParkingSlot(customer.car)<0;
         if(full&&!allowParkingQueue_){++parkingLost_;setToast("PARKIR PENUH - PELANGGAN BATAL",1.8f);return;}
         customer.seat=-1;
+        bool occupied[3]={false,false,false};
+        if(valetQueueIndex_>=0&&valetQueueIndex_<3)occupied[valetQueueIndex_]=true;
+        for(int i=0;i<parkingWaiting();++i){int q=queuedSpot(i);if(q>=0&&q<3)occupied[q]=true;}
+        for(int i=0;i<3;++i)if(!occupied[i]){customer.queueIndex=i;break;}
+        if(customer.queueIndex<0){++parkingLost_;setToast("AREA ANTRE PENUH",2.f);return;}
         if(!parkingQueue_.push(std::move(customer))){++parkingLost_;setToast("ANTREAN PARKIR PENUH",2.f);return;}
         if(full)setToast("PARKIR PENUH - PELANGGAN ANTRE",2.f);
         processParkingQueue();
@@ -417,13 +584,17 @@ void World::spawnCustomer() {
     tables_[static_cast<std::size_t>(seat)].guestId = customer.id;
 }
 
-int World::freeParkingSlot() const {
-    for(int i=0;i<layout_.slotCount();++i){
-        bool used=false;
-        for(const auto& v:vehicles_) if(v.slot==i){used=true;break;}
-        if(!used) return i;
-    }
-    return -1;
+int World::freeParkingSlot(bool car) const {
+    std::array<bool,4> used{};for(const auto& v:vehicles_)if(v.slot>=0&&v.slot<4)used[v.slot]=true;
+    return parking::freeSlot(used,car,layout_.moreParking);
+}
+
+void World::cycleParkingRate(bool car){
+    if(!buildActive_||supplierOpen_)return;
+    int& rate=car?economy_.carRate:economy_.motorRate;const int old=rate;
+    rate=parking::nextRate(rate,car);
+    if(!saveBusiness()){rate=old;buildMessage_="GAGAL SIMPAN TARIF";return;}
+    buildMessage_=std::string("TARIF ")+(car?"MOBIL ":"MOTOR ")+std::to_string(rate)+" K - TERSIMPAN";
 }
 
 void World::toggleParkingPolicy(){
@@ -433,25 +604,73 @@ void World::toggleParkingPolicy(){
 }
 
 void World::processParkingQueue(){
-    if(parkingQueue_.empty()||result_!=ShiftResult::Playing||closing()||activeDriver_!=-1)return;
-    // Departures and previously admitted riders have priority on the shared lane.
-    for(const auto& c:characters_)
-        if(c.state==CustomerState::RidingIn||c.state==CustomerState::RidingOut)return;
-    const int slot=freeParkingSlot(), seat=freeTable();
-    if(slot<0||seat<0)return;
-    Character customer;
-    if(!parkingQueue_.pop(customer))return;
-    customer.seat=seat;
-    customer.target=tableSpot(tables_[seat].position);
-    customer.slot=slot;customer.vehicleId=customer.id;
-    customer.vehicleSpot={map::slots[slot].x,map::slots[slot].z};
-    customer.state=CustomerState::RidingIn;
-    customer.position={23.5f,21.5f};customer.driveStage=0;customer.moving=true;
-    Vehicle v;v.id=customer.id;v.slot=slot;v.position=customer.position;
-    vehicles_.push_back(v);
-    tables_[seat].guestId=customer.id;
-    characters_.push_back(std::move(customer));
+    // Admit the oldest compatible vehicle, independently of dining capacity.
+    if(parkingQueue_.empty()||result_!=ShiftResult::Playing||closing()||activeDriver_!=-1||valetPhase_!=0||parkingClerk_!=-1||economy_.availableMenus()==0)return;
+    for(const auto& c:characters_)if(c.state==CustomerState::RidingOut)return;
+    int index=-1,slot=-1;
+    for(int i=0;i<parkingWaiting();++i){const auto* q=parkingQueue_.at(i);int candidate=freeParkingSlot(q->car);if(candidate>=0){index=i;slot=candidate;break;}}
+    if(index<0)return;
+    Character c;if(!parkingQueue_.popAt(index,c))return;
+    c.slot=slot;c.seat=-1;c.vehicleId=c.id;c.vehicleSpot={map::slots[slot].x,map::slots[slot].z};
+    const glm::vec2 staging{parking::queueX(c.queueIndex),parking::queueZ};
+    c.state=CustomerState::ParkingHandoff;c.position=c.target=staging+glm::vec2{0,-1.4f};c.moving=false;
+    Vehicle v;v.id=c.id;v.slot=slot;v.position=staging;v.car=c.car;vehicles_.push_back(v);
+    valetCustomer_=activeDriver_=c.id;valetQueueIndex_=c.queueIndex;valetPhase_=1;valetStage_=0;
+    valetWorker_.target=staging+glm::vec2{0,1.35f};valetWorker_.moving=true;
+    characters_.push_back(std::move(c));
 }
+
+void World::resetValet(){
+    valetPhase_=valetStage_=0;valetCustomer_=valetQueueIndex_=-1;
+    valetWorker_=Character{};valetWorker_.position=valetWorker_.target=parkingAttendant_;
+}
+
+void World::updateValet(float dt){
+    if(valetPhase_==0)return;
+    if(valetPhase_==3){
+        if(moveCharacter(valetWorker_,3.6f,dt)){resetValet();}
+        return;
+    }
+    auto* c=findCharacter(valetCustomer_);auto* v=c?findVehicle(c->vehicleId):nullptr;
+    if(!c||!v){if(activeDriver_==valetCustomer_)activeDriver_=-1;resetValet();return;}
+    if(valetPhase_==1){
+        if(moveCharacter(valetWorker_,3.6f,dt)){
+            valetPhase_=2;valetStage_=0;valetWorker_.position=v->position;
+        }
+        return;
+    }
+    const glm::vec2 slot=c->vehicleSpot;
+    // Pull forward out of the staging row, then use the shared side lane.
+    const glm::vec2 waypoints[]={{v->position.x,20.75f},{22.1f,20.75f},{22.1f,slot.y+2.7f},{slot.x,slot.y+2.7f},slot};
+    const auto target=waypoints[valetStage_];auto delta=target-v->position;
+    float len=glm::length(delta),step=std::min(len,4.f*dt);
+    if(len>.001f){v->heading=std::atan2(delta.x,delta.y);v->position+=delta/len*step;}
+    valetWorker_.position=v->position;valetWorker_.heading=v->heading;
+    if(len<=step+.001f){
+        v->position=target;valetWorker_.position=target;
+        if(++valetStage_==5){
+            v->state=VehicleState::Parked;activeDriver_=-1;valetQueueIndex_=-1;
+            c->state=CustomerState::WaitingTable;c->patience=35.f;
+            c->target={map::pay.x-1.1f*float(c->slot+1),17.8f};c->moving=true;
+            valetPhase_=3;valetWorker_.position=slot+glm::vec2{0,1.35f};
+            valetWorker_.target=parkingAttendant_;valetWorker_.moving=true;
+        }
+    }
+}
+
+void World::updateKitchen(){
+    if(cookingId_>=0){auto* c=findCharacter(cookingId_);if(c&&c->state==CustomerState::Seated&&c->cookStarted)return;cookingId_=-1;}
+    if(closing())return;
+    for(auto& c:characters_){
+        if(c.player||c.state!=CustomerState::Seated||c.cookStarted)continue;
+        const int dish=economy_.choose(static_cast<int>(c.dish));
+        if(dish<0||!economy_.consume(dish)){
+            ++economy_.today.stockLost;beginLeaving(c,true);setToast("BAHAN HABIS - PELANGGAN PULANG",2.f);continue;
+        }
+        c.dish=static_cast<Dish>(dish);c.cookStarted=true;c.cookLeft=dishCook(c.dish);cookingId_=c.id;break;
+    }
+}
+
 
 bool World::moveCharacter(Character& character,float speed,float dt){
     if(glm::length(character.position-character.target)<=kArriveRadius){character.position=character.target;character.moving=false;return true;}

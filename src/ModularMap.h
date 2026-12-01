@@ -1,4 +1,5 @@
 #pragma once
+#include "AdvancedParking.h"
 #include <array>
 #include <vector>
 #include <cmath>
@@ -21,7 +22,9 @@ constexpr Rect booth{15.2f,15.2f,16.8f,16.6f};
 constexpr int parkingPrice=40, diningPrice=60;
 struct Layout {
     bool moreDining=false, moreParking=false;
-    int tableCount() const {return moreDining?5:3;}
+    std::vector<Point> furniture{tables.begin(),tables.begin()+3};
+    int tableCapacity() const {return moreDining?5:3;}
+    int tableCount() const {return static_cast<int>(furniture.size());}
     int slotCount() const {return moreParking?4:2;}
     std::vector<Rect> walls() const {
         const float north=moreDining?3.f:8.f;
@@ -39,9 +42,9 @@ struct Layout {
         out.push_back({13.40f,8.95f,14.10f,9.65f});
         out.push_back({.25f,.3f,.72f,19.f});
         out.push_back({23.35f,1.75f,23.85f,2.25f});
-        for(int i=0;i<slotCount();++i){auto p=slots[i];out.push_back({p.x-.34f,p.z-.76f,p.x+.34f,p.z+.76f});}
+        for(int i=0;i<slotCount();++i){auto p=slots[i];float w=i==warva::parking::carSlot?.66f:.34f,d=i==warva::parking::carSlot?1.04f:.76f;out.push_back({p.x-w,p.z-d,p.x+w,p.z+d});}
         if(!moreDining)out.push_back(diningExtra);if(!moreParking)out.push_back(parkingExtra);
-        for(int i=0;i<tableCount();++i){auto p=tables[i];out.push_back({p.x-.60f,p.z-.60f,p.x+.60f,p.z+.60f});}
+        for(int i=0;i<tableCount();++i){auto p=furniture[i];out.push_back({p.x-.60f,p.z-.60f,p.x+.60f,p.z+.60f});}
         return out;
     }
 };

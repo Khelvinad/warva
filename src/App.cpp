@@ -1,4 +1,5 @@
 #include "App.h"
+#include "TycoonUI.h"
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -63,6 +64,7 @@ int App::run() {
 
     input_.attach(window_);
     profile_.load();
+    bool canContinue=world_.hasBusinessSave();
     glfwSetWindowUserPointer(window_, this);
     glfwSetCharCallback(window_, [](GLFWwindow* window, unsigned int character) {
         static_cast<App*>(glfwGetWindowUserPointer(window))->appendNameCharacter(character);
@@ -117,6 +119,7 @@ int App::run() {
         if (escape && !escapeDown_) {
             if (page_ == Page::Shift) page_ = Page::Pause;
             else if (page_ == Page::Pause) page_ = Page::Shift;
+            else if (page_ == Page::Build) { if(world_.supplierOpen())world_.closeSupplier();else {world_.endBuild(); canContinue=world_.hasBusinessSave(); page_ = Page::Title;} }
             else if (page_ == Page::Title) glfwSetWindowShouldClose(window_, GLFW_TRUE);
             else if (page_ == Page::Introduction) page_ = Page::CharacterSelect;
             else page_ = Page::Title;
@@ -131,8 +134,8 @@ int App::run() {
         const bool restartNow = glfwGetKey(window_, GLFW_KEY_R) == GLFW_PRESS;
         if (restartNow && !restartDown_ && page_ == Page::Shift &&
             world_.result() != ShiftResult::Playing) {
-            world_.restart();
-            accumulator = 0.0;
+            world_.restart(); world_.beginBuild(); page_=Page::Build;
+            canContinue=world_.hasBusinessSave(); accumulator = 0.0;
         }
         restartDown_ = restartNow;
         auto edge = [&](int key, bool& previous) {
@@ -159,7 +162,9 @@ int App::run() {
         if (focused && animatedBackground_) backgroundTime += static_cast<float>(frameTime);
         if (focused) {
             if (page_ == Page::Shift) {
+                const int previousDay=world_.day();
                 world_.handleInput(input_);
+                if(world_.day()!=previousDay){world_.beginBuild();page_=Page::Build;canContinue=world_.hasBusinessSave();}
             } else {
                 const ScreenPoint mouse = input_.mouseVirtual();
                 const auto inside = [&](float x,float y,float w,float h) {
@@ -170,15 +175,19 @@ int App::run() {
                 const Page currentPage = page_;
                 if (clicked) {
                     if (currentPage == Page::Title) {
-                        if (inside(310,633,660,38)) page_ = Page::Guide;
-                        else if (inside(490,321,300,58)) page_ = Page::CharacterSelect;
-                        else if (inside(490,397,300,58)) page_ = Page::Settings;
-                        else if (inside(490,473,300,58)) page_ = Page::Credits;
-                        else if (inside(490,549,300,58))
+                        const int item=build_ui::menuIndex(mouse.x,mouse.y);
+                        if (item==0 && canContinue && world_.loadBusiness()){world_.beginBuild();page_=Page::Build;}
+                        else if (inside(310,633,660,38)) page_ = Page::Guide;
+                        else if (item==1) page_ = Page::CharacterSelect;
+                        else if (item==2) page_ = Page::Settings;
+                        else if (item==3) page_ = Page::Credits;
+                        else if (item==4)
                             glfwSetWindowShouldClose(window_,GLFW_TRUE);
                     } else if (currentPage == Page::CharacterSelect) {
                         if (inside(260,155,340,406)) world_.selectPlayer(0);
                         else if (inside(680,155,340,406)) world_.selectPlayer(1);
+                    } else if (currentPage == Page::Build) {
+                        if(!world_.supplierOpen()&&build_ui::button(mouse.x,mouse.y,build_ui::openY)){if(world_.canOpenBusiness()){world_.endBuild();page_=Page::Shift;accumulator=0.0;}else world_.warnNoStock();}
                     } else if (currentPage == Page::Pause) {
                         if (inside(480,398,320,58)) page_ = Page::Shift;
                         else if (inside(480,478,320,58)) page_ = Page::Title;
@@ -191,6 +200,7 @@ int App::run() {
                             animatedBackground_ = !animatedBackground_;
                     }
                 }
+                if(currentPage==Page::Build && page_==Page::Build)world_.buildPointer(mouse.x,mouse.y,input_.mouseDown(),clicked);
                 if (currentPage == Page::CharacterSelect) {
                     if (glfwGetKey(window_,GLFW_KEY_LEFT)==GLFW_PRESS || glfwGetKey(window_,GLFW_KEY_A)==GLFW_PRESS) world_.selectPlayer(0);
                     if (glfwGetKey(window_,GLFW_KEY_RIGHT)==GLFW_PRESS || glfwGetKey(window_,GLFW_KEY_D)==GLFW_PRESS) world_.selectPlayer(1);
@@ -200,11 +210,14 @@ int App::run() {
                     introduction_.buttonHovered = inside(
                         Introduction::buttonX, Introduction::buttonY,
                         Introduction::buttonWidth, Introduction::buttonHeight);
-                    if (enterPressed || (clicked && introduction_.buttonHovered)) advanceIntroduction();
+                    if (enterPressed || (clicked && introduction_.buttonHovered)){advanceIntroduction();if(page_==Page::Build)canContinue=world_.hasBusinessSave();}
+                } else if (currentPage == Page::Build && enterPressed) {
+                    if(world_.supplierOpen())world_.closeSupplier();
+                    else if(world_.canOpenBusiness()){world_.endBuild();page_=Page::Shift;accumulator=0.0;}else world_.warnNoStock();
                 } else if (currentPage == Page::Pause && enterPressed) {
                     page_ = Page::Shift;
                 } else if (page_ == Page::Title) {
-                    if (enterPressed) page_ = Page::CharacterSelect;
+                    if (enterPressed) {if(canContinue&&world_.loadBusiness()){world_.beginBuild();page_=Page::Build;}else page_=Page::CharacterSelect;}
                     else if (creditsKey) page_ = Page::Credits;
                     else if (helpKey) page_ = Page::Settings;
                 }
@@ -220,6 +233,9 @@ int App::run() {
             int earnedExp = (world_.served() - previousServed) * PlayerProfile::expPerOrder;
             if (shiftWasPlaying && world_.result() == ShiftResult::Won)
                 earnedExp += PlayerProfile::expPerWin;
+            if (shiftWasPlaying && world_.result()!=ShiftResult::Playing) {
+                world_.checkpointNextDay();canContinue=world_.hasBusinessSave();
+            }
             if (earnedExp > 0) {
                 profile_.addExp(earnedExp);
                 profile_.save();
@@ -241,9 +257,7 @@ int App::run() {
                 return mouse.x>=x && mouse.x<=x+w && mouse.y>=y && mouse.y<=y+h;
             };
             if (page_ == Page::Title) {
-                if (inside(490,321,300,58)) menuHover=0;
-                for (int i=0;i<3;++i)
-                    if (inside(490,397+i*76.0f,300,58)) menuHover=i+1;
+                menuHover=build_ui::menuIndex(mouse.x,mouse.y);
             } else if (page_ == Page::Settings) {
                 if (inside(408,393,464,58)) menuHover=4;
                 if (inside(408,474,464,58)) menuHover=5;
@@ -251,7 +265,7 @@ int App::run() {
             if (page_ != Page::Title && inside(530,633,220,48)) menuHover=6;
             renderer_.render(world_, profile_, introduction_, framebufferWidth,
                              framebufferHeight, page_, backgroundTime, menuHover,
-                             fullscreen_, animatedBackground_);
+                             fullscreen_, animatedBackground_, canContinue);
         }
         if (capturePath && *capturePath && frames>=4 && framebufferWidth>0 && framebufferHeight>0) {
             std::vector<unsigned char> rgb(framebufferWidth*framebufferHeight*3);
@@ -280,7 +294,6 @@ int App::run() {
 }
 
 void App::beginIntroduction() {
-    world_.newGame();
     introduction_ = {};
     introduction_.name = profile_.name;
     page_ = Page::Introduction;
@@ -308,7 +321,8 @@ void App::advanceIntroduction() {
     case Beat::Ready:
         profile_.name = introduction_.name;
         profile_.save();
-        page_ = Page::Shift;
+        world_.newGame();world_.beginBuild();
+        page_ = Page::Build;
         break;
     }
     introduction_.elapsed = 0.0f;
