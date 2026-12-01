@@ -13,6 +13,8 @@ constexpr float kCustomerSpeed = 2.5f;
 constexpr float kPatience = 16.0f;
 constexpr float kCookTime = 3.0f;
 constexpr float kEatTime = 2.6f;
+constexpr float kParkingWait = 0.9f;
+constexpr float kParkingDialog = 3.2f;
 constexpr float kArriveRadius = 0.06f;
 
 glm::vec2 tableSpot(const glm::vec2& table) { return table + glm::vec2{0.0f, 0.95f}; }
@@ -45,6 +47,7 @@ void World::restart() {
     servingCustomer_ = -1;
     toast_.clear();
     toastTimer_ = 0.0f;
+    parkingDialogTimer_ = 0.0f;
     introTimer_ = 0.0f;
     hoveredTable_ = -1;
     hoverValid_ = false;
@@ -68,7 +71,6 @@ void World::restart() {
     // legacy 2D layout code compiling and marks the counter footprint.
     props_.push_back({PropKind::Counter, {2.6f, 1.9f}, 0, true, {1.6f, 0.6f}});
     props_.push_back({PropKind::Plant, {0.7f, 3.4f}, 0, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Plant, {13.0f, 3.6f}, 1, true, {0.35f, 0.35f}});
     props_.push_back({PropKind::Plant, {1.0f, 9.6f}, 1, true, {0.35f, 0.35f}});
     props_.push_back({PropKind::Plant, {11.8f, 12.2f}, 2, true, {0.35f, 0.35f}});
     props_.push_back({PropKind::Barrel, {6.6f, 1.2f}, 0, true, {0.30f, 0.30f}});
@@ -134,6 +136,9 @@ void World::update(float dt) {
     introTimer_ += dt;
     if (toastTimer_ > 0.0f) {
         toastTimer_ = std::max(0.0f, toastTimer_ - dt);
+    }
+    if (parkingDialogTimer_ > 0.0f) {
+        parkingDialogTimer_ = std::max(0.0f, parkingDialogTimer_ - dt);
     }
 
     if (result_ != ShiftResult::Playing) return;
@@ -230,17 +235,33 @@ void World::update(float dt) {
             break;
         }
         case CustomerState::Leaving: {
-            moveCharacter(customer, kCustomerSpeed, dt);
+            if (!customer.parkingVisit) {
+                // Every customer leaving the warung stops at the attendant.
+                if (moveCharacter(customer, kCustomerSpeed, dt)) {
+                    customer.parkingVisit = true;
+                    customer.parkingWait = kParkingWait;
+                    parkingDialogTimer_ = kParkingDialog;
+                }
+            } else if (customer.parkingWait > 0.0f) {
+                customer.parkingWait -= dt;
+                if (customer.parkingWait <= 0.0f) {
+                    customer.target = entrance_;
+                    customer.moving = true;
+                }
+            } else {
+                moveCharacter(customer, kCustomerSpeed, dt);
+            }
             break;
         }
         }
     }
 
-    // Retire customers that reached the street.
+    // Retire customers that reached the street after visiting the attendant.
     characters_.erase(
         std::remove_if(characters_.begin() + 1, characters_.end(),
                        [](const Character& c) {
                            return c.state == CustomerState::Leaving &&
+                                  c.parkingVisit && c.parkingWait <= 0.0f &&
                                   glm::length(c.position - c.target) <= kArriveRadius;
                        }),
         characters_.end());
@@ -288,7 +309,9 @@ void World::beginLeaving(Character& customer, bool angry) {
     customer.seat = -1;
     customer.leavingAngry = angry;
     customer.state = CustomerState::Leaving;
-    customer.target = entrance_;
+    customer.parkingVisit = false;
+    customer.parkingWait = 0.0f;
+    customer.target = parkingAttendant_;
     customer.moving = true;
 }
 

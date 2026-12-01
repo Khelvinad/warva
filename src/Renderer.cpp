@@ -1475,6 +1475,42 @@ void Renderer::drawWorldLabels(const World& world) {
         }
     }
 
+    // Parking attendant: a small name tag, plus "MAS 2 RIBU MAS" whenever a
+    // customer has just walked over from the warung.
+    {
+        const glm::vec2 head = camera.project(
+            tileToWorld(world.parkingAttendant(), 2.35f), aspect);
+        if (onScreen(head)) {
+            const std::string tag = "TUKANG PARKIR";
+            const float tagWidth = textWidth(tag, 1.4f) + 14.0f;
+            const float tx = std::clamp(head.x - tagWidth * 0.5f, 8.0f,
+                                        kVirtualWidth - tagWidth - 8.0f);
+            const float ty = head.y - 26.0f;
+            pushRect(tx - 2.0f, ty - 2.0f, tx + tagWidth + 2.0f, ty + 18.0f,
+                     {0.06f, 0.045f, 0.035f, 0.72f});
+            pushRect(tx, ty, tx + tagWidth, ty + 16.0f, labelBorder);
+            pushRect(tx + 2.0f, ty + 2.0f, tx + tagWidth - 2.0f, ty + 14.0f,
+                     labelFill);
+            pushText(tx + 7.0f, ty + 3.0f, 1.4f, cream, tag);
+
+            if (world.parkingDialogTimer() > 0.0f) {
+                const std::string line = "MAS 2 RIBU MAS";
+                const float width = textWidth(line, 1.7f) + 24.0f;
+                const float x = std::clamp(head.x + 18.0f - width * 0.5f, 8.0f,
+                                           kVirtualWidth - width - 8.0f);
+                const float y = ty - 48.0f;
+                pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 35.0f,
+                         {0.08f, 0.05f, 0.02f, 0.9f});
+                pushPanel(x, y, x + width, y + 32.0f,
+                          {0.12f, 0.27f, 0.15f, 0.97f}, cream);
+                pushText(x + 12.0f, y + 8.0f, 1.7f, cream, line);
+                pushDiamond(head.x, y + 37.0f, 7.0f, 5.0f, cream);
+                pushDiamond(head.x, y + 36.0f, 4.0f, 3.0f,
+                            {0.10f, 0.22f, 0.12f, 1.0f});
+            }
+        }
+    }
+
     for (std::size_t i = 1; i < actors.size(); ++i) {
         const Character& c = actors[i];
         if (c.state == CustomerState::Leaving) continue;

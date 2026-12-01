@@ -29,11 +29,14 @@ enum class ShiftResult {
 };
 
 enum class CustomerState {
+    RidingIn,  // motorcycle drives in from the street; rider still on it
     WalkingIn,
     Seated,
     OrderReady,
     Eating,
     Leaving,
+    Mounting,  // back at the parked bike, about to ride out
+    RidingOut,
 };
 
 struct Character {
@@ -54,6 +57,29 @@ struct Character {
     float cookLeft = 0.0f;
     float eatLeft = 0.0f;
     float walkPhase = 0.0f;
+    float heading = 0.0f; // radians, 0 = +Z
+
+    // Leaving customers stop at the parking attendant before heading home.
+    bool parkingVisit = false;
+    float parkingWait = 0.0f;
+
+    // Their own motorcycle, used on the way in and on the way out.
+    int vehicleId = -1;
+    glm::vec2 vehicleSpot{0.0f};
+    float mountWait = 0.0f;
+};
+
+enum class VehicleState {
+    DrivingIn,
+    Parked,
+    DrivingOut,
+};
+
+struct Vehicle {
+    int id = 0;
+    glm::vec2 position{0.0f}; // tile coordinates
+    glm::vec2 target{0.0f};
+    VehicleState state = VehicleState::DrivingIn;
     float heading = 0.0f; // radians, 0 = +Z
 };
 
@@ -113,6 +139,7 @@ public:
     const std::vector<Character>& characters() const { return characters_; }
     const std::vector<Table>& tables() const { return tables_; }
     const std::vector<Prop>& props() const { return props_; }
+    const std::vector<Vehicle>& vehicles() const { return vehicles_; }
 
     int gridWidth() const { return gridWidth_; }
     int gridHeight() const { return gridHeight_; }
@@ -144,6 +171,10 @@ public:
     const std::string& toast() const { return toast_; }
     float toastTimer() const { return toastTimer_; }
 
+    // Parking attendant: customers say "MAS 2 RIBU MAS" here on their way out.
+    const glm::vec2& parkingAttendant() const { return parkingAttendant_; }
+    float parkingDialogTimer() const { return parkingDialogTimer_; }
+
     // Returns drawables sorted by foot screen Y, then layer, then id. Kept for
     // the legacy 2D pass; the 3D scene sorts with the depth buffer instead.
     std::vector<Renderable> renderables() const;
@@ -156,6 +187,7 @@ private:
     int customerAt(const glm::vec2& tilePoint, float radius) const;
     Character* findCharacter(int id);
     const Character* findCharacter(int id) const;
+    Vehicle* findVehicle(int id);
     int freeTable() const;
     void spawnCustomer();
     void startServe(const Character& customer);
@@ -173,6 +205,7 @@ private:
     std::vector<Character> characters_;
     std::vector<Table> tables_;
     std::vector<Prop> props_;
+    std::vector<Vehicle> vehicles_;
 
     // Legacy hover data still consumed by the old 2D helpers.
     int hoverX_ = -1;
@@ -196,6 +229,8 @@ private:
     glm::vec2 servePoint_{0.0f};
     glm::vec2 staffHome_{3.2f, 3.4f};
     glm::vec2 entrance_{13.2f, 12.8f};
+    glm::vec2 parkingAttendant_{11.0f, 5.4f};
+    float parkingDialogTimer_ = 0.0f;
     std::string toast_;
     float toastTimer_ = 0.0f;
     float introTimer_ = 0.0f;

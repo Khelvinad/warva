@@ -1,6 +1,6 @@
 # WARVA — Warung Java
 
-WARVA adalah game manajemen waktu desktop berlatar warung makan bernuansa Jawa. Pemain menjadi satu pelayan: pelanggan datang, duduk, memesan, lalu menunggu. Saat pesanan siap (bubble **PESANAN!**), klik pelanggan tersebut dan pelayan akan berjalan sendiri untuk mengantar pesanan.
+WARVA adalah game manajemen waktu desktop berlatar warung makan bernuansa Jawa. Pemain menjadi satu pelayan: pelanggan datang, duduk, memesan, lalu menunggu. Saat pesanan siap (bubble **PESANAN!**), klik pelanggan tersebut dan pelayan akan berjalan sendiri untuk mengantar pesanan. Setelah selesai makan, pelanggan mampir ke lahan parkir dan tukang parkirnya berkata **"Mas 2 ribu Mas"** sebelum pelanggan pulang.
 
 Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa game engine.
 
@@ -8,6 +8,8 @@ Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa ga
 
 - Adegan 3D satu sudut pandang (kamera perspektif, depth buffer, pencahayaan sederhana, langit senja prosedural).
 - Warung, meja, bangku, tanaman, drum, peti, dan lampu jalan sebagai geometri low-poly prosedural.
+- **Lahan parkir 3D** di halaman yang sama: tiga jalur parkir bertanda "P", motor, mobil, kerucut, pos jaga, dan papan PARKIR.
+- **Tukang parkir** berseragam rompi oranye; setiap pelanggan yang selesai dari warung berjalan keposnya dan ia berkata "Mas 2 ribu Mas" lewat bubble dialog.
 - Satu shift 90 detik dengan target 100 koin.
 - Alur pelanggan: datang → duduk → memasak (3 detik) → pesanan siap → diklik pemain → pelayan berjalan → pesanan diantar (+20 koin) → makan → pulang.
 - Kesabaran pelanggan 16 detik; pelanggan yang pergi mengurangi 1 reputasi (maksimum 3).
@@ -53,5 +55,5 @@ Panduan lengkap (termasuk Linux dan pengujian) ada di `BUILDING.md`.
 - Target: Windows PC, mouse, offline, satu pemain.
 - Grafika: C++17 + OpenGL 3.3; kamera perspektif dan geometri 3D asli, bukan sprite isometrik.
 - Tanpa game engine; GLFW, GLM, GLAD, `stb_image`, dan `stb_truetype` dipakai langsung.
-- Fokus purwarupa: satu interaksi inti yang jelas (klik pelanggan saat pesanan siap), bukan banyak stasiun.
+- Fokus purwarupa: satu interaksi inti yang jelas (klik pelanggan saat pesanan siap), bukan banyak stasiun; lahan parkir dan tukang parkir tetap berada di page world yang sama, bukan page terpisah.
 - Aset gambar, animasi menu, dan font ditanam ke executable oleh CMake; runtime tidak membutuhkan folder aset atau jaringan.

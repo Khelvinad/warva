@@ -1,9 +1,10 @@
 # Building WARVA
 
 WARVA is a single-shift 3D warung prototype built directly on GLFW and
-OpenGL 3.3. A perspective camera looks down on the warung; customers sit,
-order, and wait for the staff. Click a customer once their order bubble
-appears and the staff walks over to serve them.
+OpenGL 3.3. A perspective camera looks down on the warung and its parking
+lot; customers sit, order, and wait for the staff. Click a customer once their
+order bubble appears and the staff walks over to serve them. After eating,
+each customer walks to the parking attendant, who says "Mas 2 ribu Mas".
 
 ## Prerequisites
 
@@ -74,6 +75,9 @@ ctest --test-dir build --output-on-failure
   cook for 3 seconds.
 - A **PESANAN!** bubble marks a ready order. Patience is 16 seconds from the
   moment the customer sits; losing a customer costs one reputation.
+- After eating, every customer walks to the parking attendant in the same
+  scene. The attendant raises a hand and the **MAS 2 RIBU MAS** bubble appears
+  for about three seconds before the customer heads out to the street.
 - Three reputation points. The shift is lost when reputation reaches zero or
   time runs out below the coin target.
 
@@ -86,8 +90,10 @@ ctest --test-dir build --output-on-failure
 - Procedural lit 3D geometry: warung building, tables, stools, counter,
   plants, barrels, crates, street lamp, trees, ground, and dusk sky.
 - Low-poly characters with walk bobbing, palette colors, and simple shadows.
+- A 3D parking lot with painted bays, parked vehicles, a cone, a booth, and a
+  sign, plus an animated orange-vested parking attendant.
 - Click-to-serve flow with walking staff, order bubbles, patience bars, and
-  coins.
+  coins; leaving customers detour to the attendant and show a speech bubble.
 - HUD and result overlay drawn in a separate UI pass over the pixelated scene.
 - Menu background video/PNG, Gohu Pixel font, and all assets embedded into the
   executable by CMake; no runtime asset files or network connection required.
@@ -98,7 +104,8 @@ ctest --test-dir build --output-on-failure
 
 ## Not implemented yet
 
-- Parking, cashier, cooking stations, and table cleaning.
+- Cashier, cooking stations, and table cleaning (the parking fee is currently
+  a visual gag; it does not add coins).
 - Rush-hour events, upgrades, and additional levels.
 - Detail character portraits and audio.
 - Pathfinding around obstacles; characters currently walk in a straight line.
