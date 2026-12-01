@@ -60,7 +60,7 @@ constexpr int kAtlasWidth = 256;
 constexpr int kAtlasHeight = 128;
 constexpr int kSceneWidth = 1280;
 constexpr int kSceneHeight = 720;
-constexpr int kPixelBlock = 2;
+constexpr int kPixelBlock = 1;
 constexpr float kPi = 3.14159265f;
 
 struct RGB {

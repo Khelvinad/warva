@@ -1,6 +1,7 @@
 #include "Scene3D.h"
 
 #include "Camera.h"
+#include "NpcModels.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -315,7 +316,80 @@ Look lookFor(int color, bool staff) {
     return look;
 }
 
+// WARVA NPC Wave 1: textured, depth-tested geometry in world space.
+void addVoxelNpc(Mesh& mesh, const npc::Face* faces, std::size_t count,
+                 glm::vec3 base, float yaw, float phase, bool moving,
+                 bool seated, bool ghost, bool attendant, bool floating = false) {
+    constexpr float scale = 0.80f;
+    if (floating) base.y += 0.12f + 0.055f * std::sin(phase);
+    else if (ghost) base.y += moving ? 0.08f + 0.19f * std::abs(std::sin(phase)) : 0.04f;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& f = faces[i];
+        glm::vec3 p[3];
+        for (int j = 0; j < 3; ++j) {
+            glm::vec3 v{f.p[3*j], f.p[3*j+1], f.p[3*j+2]};
+            if (!ghost && f.part != 0) {
+                const bool leg = f.part <= 2;
+                const float pivot = leg ? 0.77f : 1.34f;
+                float angle = 0.0f;
+                if (seated) angle = leg ? -1.45f : -0.22f;
+                else if (moving) angle = std::sin(phase) * 0.32f *
+                    ((f.part == 1 || f.part == 4) ? 1.0f : -1.0f);
+                if (attendant && f.part == 4) angle = -0.75f + 0.35f * std::sin(phase);
+                const float y = v.y-pivot, z = v.z;
+                v.y = pivot + y*std::cos(angle)-z*std::sin(angle);
+                v.z = y*std::sin(angle)+z*std::cos(angle);
+            }
+            if (seated && !ghost) v.y -= 0.13f;
+            p[j] = base + rotateY(v * scale, yaw);
+        }
+        const glm::vec3 cross = glm::cross(p[1]-p[0], p[2]-p[0]);
+        const float length = glm::length(cross);
+        if (length < 1e-8f) continue;
+        const glm::vec3 n = cross / length;
+        for (int j = 0; j < 3; ++j)
+            mesh.vertices.push_back({p[j], n, glm::vec3(1.0f), 1.0f, 0.0f,
+                                     {f.uv[2*j], f.uv[2*j+1]}});
+    }
+}
+
 void addCharacter(Mesh& mesh, const World& world, const Character& character) {
+    if (!character.player && character.npcStyle != NpcStyle::Legacy) {
+        const bool floating = character.npcStyle == NpcStyle::Kuntilanak;
+        const bool ghost = character.npcStyle == NpcStyle::Pocong || floating;
+        const bool seated = character.state == CustomerState::Seated ||
+                            character.state == CustomerState::OrderReady ||
+                            character.state == CustomerState::Eating;
+        const auto base = tileToWorld(character.position, 0.02f);
+        const npc::Face* model = npc::anak_skena;
+        std::size_t count = sizeof(npc::anak_skena)/sizeof(npc::Face);
+        switch (character.npcStyle) {
+        case NpcStyle::Pocong: model = npc::pocong; count = sizeof(npc::pocong)/sizeof(npc::Face); break;
+        case NpcStyle::Kuntilanak: model = npc::kuntilanak; count = sizeof(npc::kuntilanak)/sizeof(npc::Face); break;
+        case NpcStyle::AnakMotor: model = npc::anak_motor; count = sizeof(npc::anak_motor)/sizeof(npc::Face); break;
+        case NpcStyle::IbuDaster: model = npc::ibu_daster; count = sizeof(npc::ibu_daster)/sizeof(npc::Face); break;
+        case NpcStyle::IbuHijab: model = npc::ibu_hijab; count = sizeof(npc::ibu_hijab)/sizeof(npc::Face); break;
+        case NpcStyle::AnakMuda: model = npc::anak_muda; count = sizeof(npc::anak_muda)/sizeof(npc::Face); break;
+        case NpcStyle::Mahasiswa: model = npc::mahasiswa; count = sizeof(npc::mahasiswa)/sizeof(npc::Face); break;
+        case NpcStyle::BapakTetangga: model = npc::bapak_tetangga; count = sizeof(npc::bapak_tetangga)/sizeof(npc::Face); break;
+        case NpcStyle::Ojol: model = npc::ojol; count = sizeof(npc::ojol)/sizeof(npc::Face); break;
+        case NpcStyle::PekerjaKantoran: model = npc::pekerja_kantoran; count = sizeof(npc::pekerja_kantoran)/sizeof(npc::Face); break;
+        default: break;
+        }
+        addVoxelNpc(mesh, model, count, base, character.heading,
+                    floating ? world.elapsed()*3.0f : character.walkPhase,
+                    character.moving, seated, ghost, false, floating);
+        // Keep the existing ready-order indicator and all service state logic.
+        if (character.state == CustomerState::OrderReady) {
+            const float bob = 0.08f + std::sin(world.elapsed()*4.5f +
+                static_cast<float>(character.id))*0.06f;
+            addBox(mesh, base+glm::vec3(0.0f,2.16f+bob,0.0f),
+                   {0.075f,0.075f,0.075f},{1.0f,0.80f,0.32f},1.0f,1.0f);
+            addBox(mesh, base+glm::vec3(0.0f,2.16f+bob,0.0f),
+                   {0.11f,0.02f,0.02f},{1.0f,0.92f,0.60f},1.0f,1.0f);
+        }
+        return;
+    }
     const glm::vec3 base = tileToWorld(character.position, 0.02f);
     const Look look = lookFor(character.color, character.player);
     const float yaw = character.heading;
@@ -601,35 +675,10 @@ void addParkingLot(Mesh& mesh) {
 }
 
 void addParkingAttendant(Mesh& mesh, const World& world) {
-    const glm::vec3 base = tileToWorld(world.parkingAttendant(), 0.02f);
-    const float wave = std::sin(world.elapsed() * 5.0f) * 0.35f;
-    const glm::vec3 trousers{0.16f, 0.21f, 0.30f};
-    const glm::vec3 vest{0.94f, 0.47f, 0.12f};
-    const glm::vec3 skin{0.79f, 0.57f, 0.39f};
-
-    addBox(mesh, {base.x - 0.13f, base.y + 0.34f, base.z},
-           {0.10f, 0.34f, 0.11f}, trousers);
-    addBox(mesh, {base.x + 0.13f, base.y + 0.34f, base.z},
-           {0.10f, 0.34f, 0.11f}, trousers);
-    addBox(mesh, {base.x, base.y + 1.00f, base.z}, {0.30f, 0.34f, 0.18f},
-           vest);
-    addBox(mesh, {base.x, base.y + 1.10f, base.z + 0.19f},
-           {0.29f, 0.035f, 0.012f}, {0.92f, 0.92f, 0.80f}, 1.0f, 0.35f);
-    addBox(mesh, {base.x, base.y + 0.90f, base.z + 0.19f},
-           {0.29f, 0.025f, 0.012f}, {0.92f, 0.92f, 0.80f}, 1.0f, 0.35f);
-    addBox(mesh, {base.x, base.y + 1.02f, base.z + 0.20f},
-           {0.05f, 0.06f, 0.02f}, kWarmGlow, 1.0f, 0.5f);
-
-    addRotatedBox(mesh, {base.x - 0.36f, base.y + 1.10f, base.z},
-                  {0.0f, -0.26f, 0.0f}, {0.08f, 0.28f, 0.08f}, -0.12f, skin);
-    addRotatedBox(mesh, {base.x + 0.36f, base.y + 1.10f, base.z},
-                  {0.0f, -0.26f, 0.0f}, {0.08f, 0.28f, 0.08f}, wave, skin);
-
-    addSphere(mesh, {base.x, base.y + 1.52f, base.z}, 0.22f, 8, 5, skin);
-    addCylinderY(mesh, {base.x, base.y + 1.66f, base.z}, 0.10f, 0.24f, 9,
-                 {0.14f, 0.25f, 0.18f});
-    addBox(mesh, {base.x, base.y + 1.68f, base.z + 0.26f},
-           {0.22f, 0.025f, 0.12f}, {0.10f, 0.19f, 0.14f});
+    addVoxelNpc(mesh, npc::tukang_parkir,
+                sizeof(npc::tukang_parkir)/sizeof(npc::Face),
+                tileToWorld(world.parkingAttendant(), 0.02f),
+                0.25f, world.elapsed()*5.0f, false, false, false, true);
 }
 
 } // namespace
@@ -644,6 +693,7 @@ layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec3 aColor;
 layout (location = 3) in float aAlpha;
 layout (location = 4) in float aEmissive;
+layout (location = 5) in vec2 aNpcUV;
 
 uniform mat4 uViewProj;
 
@@ -652,6 +702,7 @@ out vec3 vNormal;
 out vec3 vColor;
 out float vAlpha;
 out float vEmissive;
+out vec2 vNpcUV;
 
 void main() {
     vWorld = aPosition;
@@ -659,6 +710,7 @@ void main() {
     vColor = aColor;
     vAlpha = aAlpha;
     vEmissive = aEmissive;
+    vNpcUV = aNpcUV;
     gl_Position = uViewProj * vec4(aPosition, 1.0);
 }
 )GLSL";
@@ -670,8 +722,10 @@ in vec3 vNormal;
 in vec3 vColor;
 in float vAlpha;
 in float vEmissive;
+in vec2 vNpcUV;
 
 uniform vec3 uEye;
+uniform sampler2D uNpcAtlas;
 
 out vec4 FragColor;
 
@@ -681,6 +735,13 @@ void main() {
         return;
     }
     vec3 n = normalize(vNormal);
+    if (vNpcUV.x >= 0.0) {
+        vec3 texel = texture(uNpcAtlas, vNpcUV).rgb;
+        float diffuse = max(dot(n, normalize(vec3(-0.35,0.65,0.68))),0.0);
+        float light = 0.78 + 0.22*floor(clamp(diffuse,0.0,1.0)*3.0+0.0001)/3.0;
+        FragColor = vec4(texel * light, 1.0);
+        return;
+    }
     vec3 toEye = normalize(uEye - vWorld);
     vec3 sunDir = normalize(vec3(-0.45, 0.80, 0.40));
     float diff = max(dot(n, sunDir), 0.0);
@@ -751,6 +812,19 @@ void main() {
 
     viewProjLocation_ = litShader_.uniformLocation("uViewProj");
     eyeLocation_ = litShader_.uniformLocation("uEye");
+    npcAtlasLocation_ = litShader_.uniformLocation("uNpcAtlas");
+    if (npcAtlasLocation_ < 0) { error = "NPC shader uniform missing"; return false; }
+    glGenTextures(1, &npcAtlas_);
+    if (!npcAtlas_) { error = "NPC atlas allocation failed"; return false; }
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, npcAtlas_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, npc::atlasWidth, npc::atlasHeight,
+                 0, GL_RGB, GL_UNSIGNED_BYTE, npc::atlasPixels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
     if (viewProjLocation_ < 0 || eyeLocation_ < 0) {
         error = "3D shader is missing a required uniform";
         return false;
@@ -774,6 +848,8 @@ void Scene3D::shutdown() {
         if (buffers[i] != 0) glDeleteBuffers(1, &buffers[i]);
     }
     litVbo_ = staticVbo_ = decalVbo_ = 0;
+    if (npcAtlas_) glDeleteTextures(1, &npcAtlas_);
+    npcAtlas_ = 0;
     litShader_.destroy();
     skyShader_.destroy();
 }
@@ -803,6 +879,9 @@ bool Scene3D::createBuffers(std::string& error) {
         glEnableVertexAttribArray(4);
         glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(Vertex),
                               reinterpret_cast<void*>(offsetof(Vertex, emissive)));
+        glEnableVertexAttribArray(5);
+        glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                              reinterpret_cast<void*>(offsetof(Vertex, npcUV)));
         glBindVertexArray(0);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         return true;
@@ -1049,6 +1128,9 @@ void Scene3D::render(const World& world, float aspect) {
     glDepthMask(GL_TRUE);
 
     litShader_.use();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, npcAtlas_);
+    glUniform1i(npcAtlasLocation_, 0);
     glUniformMatrix4fv(viewProjLocation_, 1, GL_FALSE,
                        glm::value_ptr(viewProjection));
     glUniform3fv(eyeLocation_, 1, glm::value_ptr(camera.eye));
@@ -1060,6 +1142,7 @@ void Scene3D::render(const World& world, float aspect) {
     glDepthMask(GL_TRUE);
 
     drawMesh(litVao_, dynamicMesh_.vertices.size());
+    glBindTexture(GL_TEXTURE_2D, 0);
 
     glDisable(GL_DEPTH_TEST);
 }

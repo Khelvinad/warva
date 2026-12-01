@@ -39,8 +39,11 @@ enum class CustomerState {
     RidingOut,
 };
 
+enum class NpcStyle { Legacy, AnakSkena, Pocong, Kuntilanak, AnakMotor, IbuDaster, IbuHijab, AnakMuda, Mahasiswa, BapakTetangga, Ojol, PekerjaKantoran };
+
 struct Character {
     int id = 0;
+    NpcStyle npcStyle = NpcStyle::Legacy;
     int variant = 0; // 0 = player/staff, 3 = customer
     bool player = false;
     bool moving = false;

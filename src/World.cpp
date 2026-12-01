@@ -322,6 +322,19 @@ void World::spawnCustomer() {
     Character customer;
     customer.id = nextId_++;
     customer.variant = 3;
+    // Deterministic visual selection from unique id; no additional calls
+    // to the simulation RNG (keeps the existing gameplay RNG sequence).
+    const unsigned visualRoll = (static_cast<unsigned>(customer.id) * 2654435761u) >> 27;
+    customer.npcStyle = visualRoll == 0 ? NpcStyle::Pocong :
+                        visualRoll == 1 ? NpcStyle::Kuntilanak :
+                        visualRoll < 6 ? NpcStyle::AnakSkena :
+                        visualRoll < 10 ? NpcStyle::AnakMotor :
+                        visualRoll < 14 ? NpcStyle::IbuDaster :
+                        visualRoll < 17 ? NpcStyle::IbuHijab :
+                        visualRoll < 20 ? NpcStyle::AnakMuda :
+                        visualRoll < 23 ? NpcStyle::Mahasiswa :
+                        visualRoll < 26 ? NpcStyle::BapakTetangga :
+                        visualRoll < 29 ? NpcStyle::Ojol : NpcStyle::PekerjaKantoran;
     customer.color = static_cast<int>(std::uniform_int_distribution<int>(0, 3)(rng_));
     customer.position = entrance_;
     customer.target = tableSpot(tables_[static_cast<std::size_t>(seat)].position);

@@ -1,307 +1,338 @@
-"""Generate original voxel / 3D-pixel WARVA character meshes and portable GLBs.
-
-Run: python3 tools/build_characters.py  (requires Pillow).
-
-Units: metres, Y up, +Z facing forward. Clothing motifs are discrete colored
-surface cells plus a nearest-filtered UV pixel atlas embedded in each GLB.
-
-Art direction: chunky voxel forms with a simple, readable face; Bapak keeps the
-peci, moustache, sage shirt and batik sarong, Emak keeps the terracotta hijab,
-teal floral dress and cream apron -- faithful to the reference sheet while
-using the clean, low-resolution 3D-pixel language of voxel game characters.
+#!/usr/bin/env python3
+"""WARVA voxel V2.3: Bapak stepped voxel belly, original V2 Emak. hand-authored 16x16 surface textures, original game mesh ABI.
+Run from WARVA root: python3 /path/to/warva_voxel_v23.py --install
+After installation: python3 tools/build_characters.py
+Requires Pillow.
 """
-import json, math, struct
+import argparse
+import io
+import json
+import math
+import os
 from pathlib import Path
+import struct
+import sys
+import tempfile
+from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parents[1]
+T = 16
+TILES = {}
+FACES = []
 
-# ------------------------------------------------------------------ palette --
-SKIN        = (0.90, 0.66, 0.46)
-SKIN_SHADE  = (0.75, 0.50, 0.33)
-HAIR        = (0.12, 0.09, 0.08)
-PECI        = (0.13, 0.12, 0.11)
-PECI_LIGHT  = (0.22, 0.20, 0.18)
-GREEN       = (0.48, 0.59, 0.38)
-GREEN_DARK  = (0.34, 0.44, 0.27)
-GREEN_LIGHT = (0.61, 0.70, 0.49)
-BATIK_BG    = (0.40, 0.21, 0.11)
-BATIK_MID   = (0.63, 0.36, 0.17)
-BATIK_LITE  = (0.82, 0.54, 0.24)
-TEAL        = (0.17, 0.39, 0.35)
-TEAL_DARK   = (0.11, 0.28, 0.25)
-FLOWER      = (0.93, 0.87, 0.70)
-FLOWER_CTR  = (0.86, 0.70, 0.35)
-RUST        = (0.70, 0.32, 0.23)
-RUST_DARK   = (0.53, 0.22, 0.17)
-RUST_LIGHT  = (0.81, 0.43, 0.30)
-CREAM       = (0.95, 0.87, 0.68)
-CREAM_DARK  = (0.83, 0.74, 0.54)
-LEATHER     = (0.19, 0.13, 0.10)
-INK         = (0.09, 0.07, 0.06)
-WHITE       = (0.99, 0.97, 0.88)
+def tile(name, base, paint=None):
+    im = Image.new('RGB', (T,T), base)
+    if paint: paint(ImageDraw.Draw(im))
+    TILES[name] = im
+    return name
 
-faces = []
+def rect(d, coords, c): d.rectangle(coords, fill=c)
+def color(c): return tuple(bytes.fromhex(c.lstrip('#')))
 
-# ------------------------------------------------------------------ helpers --
-def tri(a, b, c, color, part=0):
-    faces.append((a, b, c, color, part))
+def cloth(name, base, shadow, deep, light, trim=None):
+    def paint(d):
+        rect(d,(0,0,2,15),shadow); rect(d,(0,10,1,15),deep)
+        rect(d,(13,0,15,15),shadow); rect(d,(14,7,15,15),deep)
+        rect(d,(3,1,6,3),light); rect(d,(4,4,5,6),light)
+        rect(d,(10,6,12,10),shadow); rect(d,(9,10,11,13),shadow)
+        rect(d,(0,14,15,15),deep)
+        if trim: rect(d,(0,13,15,13),trim)
+    return tile(name,base,paint)
 
-def quad(a, b, c, d, color, part=0):
-    tri(a, b, c, color, part)
-    tri(a, c, d, color, part)
+# Palette is intentionally constrained. One painted texel = one detail cluster.
+skin='#efbd87'; skin_s='#ce8b60'; skin_d='#ad6949'; skin_l='#ffdab0'
+ink='#382521'; hair='#432b26'; hair_l='#674438'; cream='#f3dfb4'
 
-def box(cx, cy, cz, sx, sy, sz, color, part=0):
-    x0, x1 = cx - sx / 2, cx + sx / 2
-    y0, y1 = cy - sy / 2, cy + sy / 2
-    z0, z1 = cz - sz / 2, cz + sz / 2
-    v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
-         (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
-    for ids in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 4, 7, 3),
-                (1, 2, 6, 5), (3, 7, 6, 2), (0, 1, 5, 4)]:
-        quad(*(v[i] for i in ids), color, part)
+def skin_paint(d):
+    rect(d,(0,0,1,15),skin_s); rect(d,(14,0,15,15),skin_s)
+    rect(d,(0,12,15,15),skin_s); rect(d,(3,0,12,1),skin_l)
+    rect(d,(0,14,2,15),skin_d); rect(d,(13,14,15,15),skin_d)
+tile('skin',skin,skin_paint); tile('skin_shadow',skin_s); tile('skin_light',skin_l)
 
-def bevel(cx, cz, rings, color, part=0):
-    """Octagonal-cross-section prism: a soft, rounded voxel mass."""
-    outline = [(-0.70, 1), (0.70, 1), (1, 0.62), (1, -0.62),
-               (0.70, -1), (-0.70, -1), (-1, -0.62), (-1, 0.62)]
-    def pt(r, k):
-        y, rx, rz = r
-        x, z = outline[k % 8]
-        return (cx + x * rx, y, cz + z * rz)
-    for i in range(len(rings) - 1):
-        for j in range(8):
-            quad(pt(rings[i], j), pt(rings[i], j + 1),
-                 pt(rings[i + 1], j + 1), pt(rings[i + 1], j), color, part)
-    for r in (rings[0], rings[-1]):
-        for j in range(8):
-            tri((cx, r[0], cz), pt(r, j), pt(r, j + 1), color, part)
-
-def ring(cx, cz, rings, color_fn, part=0, n=40):
-    """Tapered cloth surface whose cells are colored by color_fn(i, j)."""
-    def pt(r, j):
-        y, rx, rz = r
-        a = j * 2 * math.pi / n
-        return (cx + math.sin(a) * rx, y, cz + math.cos(a) * rz)
-    for i in range(len(rings) - 1):
-        for j in range(n):
-            quad(pt(rings[i], j), pt(rings[i], j + 1),
-                 pt(rings[i + 1], j + 1), pt(rings[i + 1], j),
-                 color_fn(i, j), part)
-    for r, ci in ((rings[0], 0), (rings[-1], len(rings) - 2)):
-        flip = ci == 0
-        for j in range(n):
-            a, b = pt(r, j), pt(r, j + 1)
-            tri((cx, r[0], cz), b if flip else a, a if flip else b,
-                color_fn(ci, j), part)
-
-def decal(x, y, w, h, color, z):
-    """Flat rectangular detail placed just in front of the face."""
-    quad((x - w / 2, y - h / 2, z), (x + w / 2, y - h / 2, z),
-         (x + w / 2, y + h / 2, z), (x - w / 2, y + h / 2, z), color)
-
-def dot(x, y, r, color, z, n=8):
-    points = [(x + r * math.cos(2 * math.pi * j / n),
-               y + r * math.sin(2 * math.pi * j / n), z) for j in range(n)]
-    for j in range(n):
-        tri((x, y, z), points[j], points[(j + 1) % n], color)
-
-# ------------------------------------------------------------ shared pieces --
-def feet():
-    """Flat sandals and short calves. Parts 1/2 swing during walking."""
-    for side in (-1, 1):
-        part = 1 if side < 0 else 2
-        x = side * 0.17
-        box(x, 0.035, 0.03, 0.24, 0.06, 0.36, LEATHER, part)
-        box(x, 0.075, 0.13, 0.20, 0.03, 0.09, LEATHER, part)
-        box(x, 0.075, -0.11, 0.20, 0.03, 0.07, LEATHER, part)
-        box(x, 0.17, 0.00, 0.15, 0.20, 0.15, SKIN, part)
-
-def arms(sleeve, short=True):
-    """Relaxed A-pose arms. Parts 3/4 swing during walking."""
-    for side in (-1, 1):
-        part = 3 if side < 0 else 4
-        x = side * 0.37
-        if short:
-            bevel(x, 0, [(1.26, 0.11, 0.12), (1.09, 0.10, 0.11)], sleeve, part)
-            bevel(x, 0, [(1.11, 0.072, 0.08), (0.84, 0.075, 0.08)], SKIN, part)
+def face(name, female=False):
+    def paint(d):
+        rect(d,(0,0,15,1),skin_s)
+        rect(d,(0,2,0,13),skin_s); rect(d,(15,2,15,13),skin_s)
+        rect(d,(0,13,2,15),skin_s); rect(d,(13,13,15,15),skin_s)
+        rect(d,(3,0,12,1),skin_l)
+        # Eyebrows and broad, two-tone eyes. No white rectangular borders.
+        for x in (3,10):
+            rect(d,(x,4,x+3,4),hair)
+            rect(d,(x,6,x+3,6),ink)
+            rect(d,(x,7,x+3,8),'#fff0ce')
+            rect(d,(x+1,7,x+2,9),'#72503e')
+            rect(d,(x+1,7,x+1,8),ink)
+            rect(d,(x+2,7,x+2,7),'#fff8df')
+            rect(d,(x,9,x+3,9),skin_s)
+        rect(d,(7,9,8,10),skin_s); rect(d,(7,9,7,9),skin_l)
+        if female:
+            rect(d,(2,10,3,11),'#d99477'); rect(d,(12,10,13,11),'#d99477')
+            rect(d,(7,12,8,12),'#99524b'); rect(d,(6,12,6,12),skin_d)
+            rect(d,(9,12,9,12),skin_d)
         else:
-            bevel(x, 0, [(1.24, 0.10, 0.11), (1.02, 0.09, 0.10),
-                         (0.86, 0.075, 0.085)], sleeve, part)
-            bevel(x, 0, [(0.88, 0.068, 0.072), (0.76, 0.065, 0.07)], SKIN, part)
-        box(x, 0.75, 0.01, 0.13, 0.09, 0.13, SKIN, part)
+            rect(d,(5,11,10,11),hair); rect(d,(4,12,6,12),hair)
+            rect(d,(9,12,11,12),hair); rect(d,(7,12,8,12),skin_s)
+            rect(d,(7,13,8,13),'#824b38')
+        rect(d,(6,15,9,15),skin_l)
+    return tile(name,skin,paint)
+face('bapak_face'); face('emak_face',True)
+cloth('peci','#342e31','#262127','#1d1b21','#59505a')
+cloth('peci_band','#4e4245','#312b30','#211e23','#776269')
+cloth('hair',hair,'#352522','#261b1b',hair_l)
+cloth('shirt','#78905a','#536e43','#3b5034','#a6b879')
+cloth('shirt_side','#657b4e','#465e3b','#30442d','#8ca36a')
+cloth('shirt_cuff','#435b39','#32472f','#263827','#819960')
+cloth('hijab','#bd6144','#92432f','#6c3028','#e78a61')
+cloth('hijab_side','#a64d37','#81382d','#58291f','#d97754')
+cloth('hijab_edge','#d47a52','#9b4936','#6a3429','#f0a477')
+cloth('dress','#36796c','#24554d','#193b37','#64a392')
+cloth('dress_side','#2d675d','#224a45','#153933','#549184')
+cloth('sandal','#69482f','#503623','#33261c','#a0784b')
+cloth('sole','#463329','#35251e','#281d19','#765439')
 
-def simple_face(z, brow=HAIR, smile=True):
-    """Small, friendly pixel face: dot eyes, brows, nose and mouth."""
-    for side in (-1, 1):
-        x = side * 0.105
-        dot(x, 1.77, 0.032, INK, z)
-        dot(x + side * 0.008, 1.782, 0.011, WHITE, z + 0.002, 6)
-        decal(x, 1.845, 0.105, 0.022, brow, z + 0.001)
-    dot(0, 1.685, 0.022, SKIN_SHADE, z + 0.004, 6)
-    if smile:
-        decal(0, 1.585, 0.095, 0.018, INK, z + 0.002)
+def batik(d):
+    # Large, intentional diagonal stair-step motifs, not tiny random speckle.
+    for y in range(2,13):
+        for x in range(16):
+            v=(x-2*(y//2))%8
+            if v in (0,1): d.point((x,y), fill='#e5ad59')
+            elif v==2: d.point((x,y),fill='#b9773d')
+            elif v in (5,6) and y%4 in (0,1): d.point((x,y),fill='#9c5b35')
+    rect(d,(0,0,15,1),'#442d29'); rect(d,(0,13,15,13),'#c98c4b')
+    rect(d,(0,14,15,15),'#442d29')
+tile('batik','#75432d',batik)
+cloth('batik_side','#75432d','#57362a','#3f2924','#ae7041')
+cloth('batik_hem','#9b6038','#70432e','#432a24','#d59a56')
 
-# -------------------------------------------------------------------- Bapak --
-def batik_color(i, j):
-    """Deterministic parang-like diagonal batik bands with small motifs."""
-    d = (j + i * 2) % 14
-    if d in (0, 1, 2):
-        return BATIK_LITE
-    if d in (7, 8):
-        return BATIK_MID
-    if (j - i) % 12 == 0 and i % 4 == 1:
-        return BATIK_LITE
-    return BATIK_BG
+def floral(d):
+    for x,y in ((3,4),(11,3),(7,10),(14,12)):
+        for a,b in ((0,-1),(-1,0),(1,0),(0,1)):
+            d.point((x+a,y+b),fill='#ead7a6')
+        d.point((x,y),fill='#e3ae58')
+    rect(d,(0,0,1,15),'#24554d'); rect(d,(14,0,15,15),'#24554d')
+    rect(d,(0,14,15,15),'#193b37')
+tile('floral','#36796c',floral)
+
+def apron(d):
+    rect(d,(0,0,1,15),'#c2a678'); rect(d,(14,0,15,15),'#b89a6d')
+    rect(d,(2,0,13,1),'#fff0c8'); rect(d,(3,3,5,6),'#fff0c8')
+    rect(d,(4,8,11,13),'#c4a87b'); rect(d,(5,8,10,8),'#fff0c8')
+    rect(d,(5,9,10,12),'#e4cda0'); rect(d,(0,14,15,15),'#a98b62')
+tile('apron','#ead5aa',apron)
+cloth('apron_strap','#e9d3a7','#c1a475','#a48860','#fff0c8')
+
+# Each quad gets its own full 16x16 UV tile (front/side/back/top separately).
+# All triangles are outward-wound, +Z front, +Y up; walking part IDs 1..4.
+def box(x0,y0,z0,x1,y1,z1,tex,part=0,front=None,side=None,top=None,back=None,bottom=None):
+    assert x1>x0 and y1>y0 and z1>z0
+    v=[(x0,y0,z0),(x1,y0,z0),(x1,y1,z0),(x0,y1,z0),
+       (x0,y0,z1),(x1,y0,z1),(x1,y1,z1),(x0,y1,z1)]
+    # corners are ordered lower-left, lower-right, upper-right, upper-left
+    # in the face's outward-facing local view. UV origin is image top-left.
+    uv=[(0,1),(1,1),(1,0),(0,0)]
+    for ids,t in [((1,0,3,2),back or tex),((4,5,6,7),front or tex),
+                  ((0,4,7,3),side or tex),((5,1,2,6),side or tex),
+                  ((7,6,2,3),top or tex),((0,1,5,4),bottom or tex)]:
+        for ix in ((0,1,2),(0,2,3)):
+            FACES.append((tuple(v[ids[i]] for i in ix),t,part,tuple(uv[i] for i in ix)))
+
+def feet():
+    for s in (-1,1):
+        x=s*.16; p=1 if s<0 else 2
+        box(x-.10,.065,-.085,x+.10,.35,.10,'skin',p)
+        box(x-.13,.0,-.115,x+.13,.075,.23,'sole',p)
+        box(x-.12,.074,.045,x+.12,.125,.16,'sandal',p)
+        box(x-.112,.074,-.101,x+.112,.13,-.045,'sandal',p)
+
+def arms(female=False):
+    for s in (-1,1):
+        p=3 if s<0 else 4; x=s*.37
+        sleeve='dress' if female else 'shirt'; side='dress_side' if female else 'shirt_side'
+        box(x-.105,1.06,-.115,x+.105,1.37,.125,sleeve,p,side=side)
+        x=s*.40
+        box(x-.082,.88,-.088,x+.082,1.07,.10,sleeve if female else 'skin',p)
+        box(x-.09,.85,-.095,x+.09,.93,.105,'apron_strap' if female else 'skin_shadow',p)
+        box(x-.10,.68,-.10,x+.10,.86,.12,'skin',p,top='skin_light')
+        # Thumb block on inner edge, same animation part.
+        tx=x-s*.085
+        box(tx-.035,.74,.095,tx+.035,.83,.16,'skin',p)
+
+def head(female=False):
+    # Broad voxel head; stepped jaw and ears give the silhouette volume.
+    box(-.34,1.51,-.25,.34,1.60,.27,'skin',front='skin_shadow')
+    box(-.39,1.60,-.29,.39,2.13,.29,'skin',front='emak_face' if female else 'bapak_face',side='skin',top='skin_light')
+    for s in (-1,1):
+        x=s*.407
+        box(x-.055,1.72,-.10,x+.055,1.88,.12,'skin',side='skin_shadow')
+    if female:
+        box(-.425,1.51,-.345,.425,2.16,-.24,'hijab',side='hijab_side')
+        box(-.43,2.08,-.33,.43,2.22,.33,'hijab',side='hijab_side')
+        box(-.34,2.22,-.27,.34,2.31,.27,'hijab',top='hijab_edge')
+        for s in (-1,1):
+            x=s*.39
+            box(x-.075,1.62,-.27,x+.075,2.11,.318,'hijab',side='hijab_side')
+            box(x-.105,1.43,-.27,x+.105,1.66,.26,'hijab_side',front='hijab_edge')
+        box(-.26,2.04,.29,.26,2.12,.335,'hijab_edge')
+        box(-.28,1.40,-.25,.28,1.54,.25,'hijab_side',front='hijab_edge')
+    else:
+        box(-.395,2.04,-.30,.395,2.12,.305,'hair')
+        box(-.398,1.88,-.32,.398,2.10,-.25,'hair')
+        for s in (-1,1):
+            x=s*.37
+            box(x-.04,1.89,-.05,x+.04,2.06,.303,'hair')
+        box(-.43,2.09,-.33,.43,2.15,.33,'peci_band')
+        box(-.405,2.15,-.31,.405,2.28,.31,'peci')
+        box(-.35,2.28,-.26,.35,2.32,.26,'peci')
+
+# Large pixel clusters painted over the entire front, not per voxel.
+def belly_shirt(d):
+    rect(d,(0,0,15,15),'#78905a')
+    rect(d,(0,0,2,15),'#536e43'); rect(d,(13,0,15,15),'#536e43')
+    rect(d,(4,3,9,4),'#a6b879'); rect(d,(3,5,8,7),'#a6b879')
+    rect(d,(0,11,2,15),'#3b5034'); rect(d,(13,10,15,15),'#3b5034')
+    rect(d,(3,12,5,13),'#536e43'); rect(d,(10,12,12,13),'#536e43')
+    rect(d,(0,14,15,15),'#3b5034')
+tile('shirt_belly','#78905a',belly_shirt)
+
+def voxel_belly():
+    # Every face is axis-aligned. The stepped profile is made of full voxels,
+    # with internal faces removed, never a sphere or a smooth ring mesh.
+    dx=dz=.085; dy=.09; ybase=.72
+    layers=[(4,-3,4),(5,-4,6),(6,-4,8),(6,-4,8),
+            (5,-4,7),(4,-3,5),(4,-3,3),(3,-2,2)]
+    cells=set()
+    for y,(half,back,front) in enumerate(layers):
+        for x in range(-half,half):
+            edge=min(x+half,half-1-x)
+            cut=2 if edge==0 and half>=5 else (1 if edge==0 else 0)
+            for z in range(back+min(cut,1),front-cut):
+                cells.add((x,y,z))
+    specs=[((-1,0,0),(0,4,7,3),'shirt_side'),
+           ((1,0,0),(5,1,2,6),'shirt_side'),
+           ((0,-1,0),(0,1,5,4),'shirt_cuff'),
+           ((0,1,0),(7,6,2,3),'shirt'),
+           ((0,0,-1),(1,0,3,2),'shirt_side'),
+           ((0,0,1),(4,5,6,7),'shirt_belly')]
+    for x,y,z in sorted(cells):
+        a,b,c=x*dx,ybase+y*dy,z*dz; A,B,C=(x+1)*dx,ybase+(y+1)*dy,(z+1)*dz
+        vs=[(a,b,c),(A,b,c),(A,B,c),(a,B,c),(a,b,C),(A,b,C),(A,B,C),(a,B,C)]
+        for (nx,ny,nz),ids,tex in specs:
+            if (x+nx,y+ny,z+nz) in cells: continue
+            def uv(p):
+                px,py,pz=p
+                u=(px+6*dx)/(12*dx) if nx==0 else (pz+4*dz)/(12*dz)
+                v=(1-(py-ybase)/(8*dy)) if ny==0 else (1-(pz+4*dz)/(12*dz))
+                return (max(0,min(1,u)),max(0,min(1,v)))
+            for tri in ((0,1,2),(0,2,3)):
+                ps=tuple(vs[ids[i]] for i in tri)
+                FACES.append((ps,tex,0,tuple(uv(p) for p in ps)))
+
+def bapak_arms():
+    for s in (-1,1):
+        p=3 if s<0 else 4; x=s*.45
+        box(x-.115,1.08,-.135,x+.115,1.37,.15,'shirt',p,side='shirt_side')
+        x=s*.55
+        box(x-.09,.91,-.10,x+.09,1.11,.115,'skin',p)
+        box(x-.10,.88,-.105,x+.10,.95,.12,'skin_shadow',p)
+        box(x-.11,.73,-.10,x+.11,.90,.14,'skin',p,top='skin_light')
+        tx=x-s*.085
+        box(tx-.037,.79,.116,tx+.037,.86,.175,'skin',p)
 
 def bapak():
-    faces.clear()
-    feet()
-    # Sarong: an A-line wrap with a subtle darker hem.
-    ring(0, 0, [(0.25 + i * 0.028, 0.31 - i * 0.001, 0.25 - i * 0.001)
-                for i in range(25)], batik_color, n=48)
-    ring(0, 0, [(0.25, 0.312, 0.252), (0.29, 0.308, 0.249)],
-         lambda i, j: BATIK_MID, n=16)
-    # Loose sage t-shirt with a rounded belly and ribbed collar.
-    bevel(0, 0.01, [(0.86, 0.29, 0.23), (0.94, 0.35, 0.28),
-                    (1.12, 0.38, 0.30), (1.32, 0.34, 0.27),
-                    (1.44, 0.25, 0.20)], GREEN)
-    bevel(0, 0.01, [(1.42, 0.255, 0.21), (1.47, 0.23, 0.19)], GREEN_DARK)
-    decal(0, 1.33, 0.22, 0.02, GREEN_LIGHT, 0.222)
-    arms(GREEN, short=True)
-    # Head with a slightly square, friendly silhouette.
-    bevel(0, 0, [(1.49, 0.15, 0.13), (1.57, 0.21, 0.19),
-                 (1.73, 0.25, 0.22), (1.94, 0.25, 0.22),
-                 (2.04, 0.20, 0.17)], SKIN)
-    for side in (-1, 1):
-        box(side * 0.26, 1.73, 0.00, 0.07, 0.12, 0.10, SKIN)
-        dot(side * 0.268, 1.73, 0.024, SKIN_SHADE, 0.056, 6)
-        box(side * 0.235, 1.95, -0.02, 0.06, 0.12, 0.18, HAIR)
-    simple_face(0.245)
-    # Signature thick moustache and small smile beneath it.
-    decal(0, 1.62, 0.28, 0.05, HAIR, 0.252)
-    decal(-0.085, 1.635, 0.12, 0.03, HAIR, 0.254)
-    decal(0.085, 1.635, 0.12, 0.03, HAIR, 0.254)
-    # Peci: tapered black cap with a flat band and a small highlight.
-    bevel(0, 0, [(2.02, 0.21, 0.18), (2.10, 0.255, 0.215),
-                 (2.21, 0.245, 0.205), (2.26, 0.19, 0.16)], PECI)
-    bevel(0, 0, [(2.07, 0.257, 0.217), (2.11, 0.255, 0.215)], PECI_LIGHT)
-    decal(0, 2.14, 0.30, 0.025, PECI_LIGHT, 0.212)
-    return list(faces)
-
-# --------------------------------------------------------------------- Emak --
-def floral_color(i, j):
-    """Cream blossoms with warm centres scattered over a teal daster."""
-    if j % 10 in (2, 3) and i % 7 in (2, 3):
-        return FLOWER_CTR if (j % 10 == 2 and i % 7 == 3) else FLOWER
-    if j % 10 == 7 and i % 9 == 4:
-        return FLOWER
-    return TEAL
+    FACES.clear(); feet()
+    box(-.375,.251,-.28,.375,.77,.34,'batik',side='batik_side',back='batik')
+    box(-.39,.25,-.295,.39,.31,.355,'batik_hem')
+    voxel_belly()
+    box(-.14,1.41,-.12,.14,1.53,.12,'skin_shadow')
+    box(-.13,1.37,.168,.13,1.42,.19,'shirt_cuff')
+    bapak_arms(); head(); return list(FACES)
 
 def emak():
-    faces.clear()
-    feet()
-    # Long, flared daster with an all-over floral print and darker hem.
-    ring(0, 0, [(0.26 + i * 0.029, 0.30 - i * 0.002, 0.25 - i * 0.001)
-                for i in range(28)], floral_color, n=48)
-    ring(0, 0, [(0.26, 0.302, 0.252), (0.30, 0.298, 0.249)],
-         lambda i, j: TEAL_DARK, n=16)
-    # Bodice and long sleeves under the hijab drape.
-    bevel(0, 0, [(1.02, 0.27, 0.22), (1.12, 0.30, 0.25),
-                 (1.34, 0.29, 0.24), (1.48, 0.24, 0.20)], TEAL)
-    arms(TEAL, short=False)
-    # Cream apron with a neck strap, waist tie and front pocket.
-    quad((-0.20, 1.20, 0.255), (0.20, 1.20, 0.255),
-         (0.27, 0.74, 0.31), (-0.27, 0.74, 0.31), CREAM)
-    quad((-0.15, 1.45, 0.20), (0.15, 1.45, 0.20),
-         (0.17, 1.22, 0.255), (-0.17, 1.22, 0.255), CREAM_DARK)
-    box(0, 1.18, 0.02, 0.56, 0.05, 0.44, CREAM)
-    quad((-0.13, 0.99, 0.313), (0.13, 0.99, 0.313),
-         (0.13, 0.79, 0.318), (-0.13, 0.79, 0.318), CREAM_DARK)
-    decal(0, 0.89, 0.16, 0.02, CREAM, 0.320)
-    # Head with a narrow chin and a wide, softly framed forehead.
-    bevel(0, 0, [(1.51, 0.14, 0.13), (1.59, 0.20, 0.19),
-                 (1.74, 0.24, 0.21), (1.94, 0.24, 0.21),
-                 (2.03, 0.19, 0.17)], SKIN)
-    for side in (-1, 1):
-        box(side * 0.25, 1.74, 0.00, 0.065, 0.11, 0.09, SKIN)
-    # Hijab: crown, side framing, and a drape falling over the chest.
-    bevel(0, -0.02, [(1.96, 0.28, 0.25), (2.09, 0.30, 0.27),
-                     (2.22, 0.27, 0.24), (2.28, 0.21, 0.18)], RUST)
-    bevel(0, -0.07, [(1.26, 0.34, 0.28), (1.48, 0.33, 0.27),
-                     (1.72, 0.29, 0.25)], RUST)
-    for side in (-1, 1):
-        quad((side * 0.245, 1.97, 0.00), (side * 0.30, 1.97, -0.04),
-             (side * 0.30, 1.46, -0.02), (side * 0.245, 1.50, 0.16), RUST_DARK)
-        quad((side * 0.245, 1.50, 0.16), (side * 0.30, 1.46, 0.12),
-             (side * 0.23, 1.39, 0.20), (side * 0.21, 1.45, 0.22), RUST_LIGHT)
-    quad((-0.26, 1.99, 0.05), (-0.13, 1.93, 0.225),
-         (0.13, 1.93, 0.225), (0.26, 1.99, 0.05), RUST_LIGHT)
-    simple_face(0.225, brow=INK)
-    # A soft, closed-mouth smile suited to the character reference.
-    decal(0, 1.565, 0.10, 0.018, INK, 0.227)
-    return list(faces)
+    FACES.clear(); feet()
+    box(-.34,.26,-.25,.34,.72,.25,'floral',side='dress_side')
+    box(-.30,.72,-.23,.30,1.34,.23,'dress',side='dress_side')
+    box(-.24,1.34,-.18,.24,1.43,.19,'dress')
+    box(-.14,1.41,-.12,.14,1.53,.12,'hijab_side')
+    box(-.35,.26,-.26,.35,.31,.26,'dress_side')
+    box(-.30,.68,-.235,.30,.75,.255,'apron_strap')
+    box(-.26,.44,.252,.26,.91,.28,'apron')
+    box(-.18,.91,.23,.18,1.23,.266,'apron_strap',front='apron')
+    for x in (-.13,.13): box(x-.04,1.18,.20,x+.04,1.38,.26,'apron_strap')
+    arms(True); head(True); return list(FACES)
 
-# ------------------------------------------------------------------- export --
-# Pixel texture atlas: deliberate clusters and painted folds, no random noise.
-from PIL import Image, ImageDraw
-import io
-palette=[]
-models=[('bapak',bapak()),('emak',emak())]
-for _,fs in models:
-    for f in fs:
-        if f[3] not in palette: palette.append(f[3])
-TILE=32; W=256; H=((len(palette)+7)//8)*TILE
-atlas=Image.new('RGB',(W,H))
-for idx,col in enumerate(palette):
-    base=tuple(round(c*255) for c in col)
-    tile=Image.new('RGB',(32,32),base); d=ImageDraw.Draw(tile)
-    shade=lambda factor: tuple(max(0,min(255,round(c*factor))) for c in base)
-    fabric=col in [GREEN,GREEN_DARK,GREEN_LIGHT,TEAL,TEAL_DARK,RUST,RUST_DARK,RUST_LIGHT,CREAM,CREAM_DARK]
-    if fabric:
-        # Four tone cloth palette, larger angular shadow clusters at folds.
-        d.polygon([(0,0),(4,0),(4,8),(7,8),(7,17),(4,17),(4,27),(0,31)],fill=shade(.67))
-        d.polygon([(28,0),(31,0),(31,31),(26,31),(26,23),(28,23),(28,10),(25,10),(25,7),(28,7)],fill=shade(.73))
-        d.polygon([(9,4),(12,4),(12,12),(10,12),(10,22),(8,22),(8,15),(9,15)],fill=shade(1.16))
-        d.polygon([(20,12),(22,12),(22,27),(19,27),(19,24),(20,24)],fill=shade(.83))
-        d.rectangle((0,29,31,31),fill=shade(.66))
-        d.line((3,28,28,28),fill=shade(1.13))
-        for x in range(5,28,4):d.point((x,30),fill=shade(1.02))
-    elif col in [PECI,PECI_LIGHT,HAIR,LEATHER]:
-        d.rectangle((0,0,5,31),fill=shade(.75));d.rectangle((6,2,24,3),fill=shade(1.25));d.rectangle((0,28,31,31),fill=shade(.70))
-    elif col==SKIN:
-        d.rectangle((0,0,2,31),fill=shade(.90));d.rectangle((29,0,31,31),fill=shade(.88))
-    atlas.paste(tile,((idx%8)*32,(idx//8)*32))
-atlas_dir=ROOT/'assets/characters/textures';atlas_dir.mkdir(parents=True,exist_ok=True)
-atlas.save(atlas_dir/'character-pixel-atlas.png')
-mem=io.BytesIO();atlas.save(mem,format='PNG');png=mem.getvalue()
-def uvs(f,fs):
-    col=f[3]; idx=palette.index(col)
-    a,b,c=f[:3];ab=[b[i]-a[i] for i in range(3)];ac=[c[i]-a[i] for i in range(3)]
-    normal=[ab[1]*ac[2]-ab[2]*ac[1],ab[2]*ac[0]-ab[0]*ac[2],ab[0]*ac[1]-ab[1]*ac[0]]
-    axis=max(range(3),key=lambda i:abs(normal[i]));axes=(0,1) if axis==2 else ((2,1) if axis==0 else (0,2))
-    pts=[p for face in fs if face[3]==col for p in face[:3]]
-    bounds=[(min(p[i] for p in pts),max(p[i] for p in pts)) for i in axes]
-    result=[]
-    for p in f[:3]:
-        xy=[(p[i]-lo)/(hi-lo) if hi-lo>1e-6 else .5 for i,(lo,hi) in zip(axes,bounds)]
-        result.append(((idx%8*32+.5+xy[0]*31)/W,(idx//8*32+.5+(1-xy[1])*31)/H))
-    return result
+MODELS={'bapak':bapak(),'emak':emak()}
+COLS=8; W=COLS*T; H=math.ceil(len(TILES)/COLS)*T
+ATLAS=Image.new('RGB',(W,H)); IDX={}
+for i,(name,im) in enumerate(TILES.items()):
+    IDX[name]=i; ATLAS.paste(im,((i%COLS)*T,(i//COLS)*T))
 
-def glb(name,fs,uv):
-    pos=[p for f in fs for p in f[:3]];flat_uv=[p for tri in uv for p in tri]
-    pbytes=b''.join(struct.pack('<3f',*p) for p in pos);ubytes=b''.join(struct.pack('<2f',*p) for p in flat_uv)
-    data=pbytes+ubytes+png;data+=b'\0'*(-len(data)%4)
-    doc={'asset':{'version':'2.0','generator':'WARVA UV pixel texture pipeline'},'scene':0,'scenes':[{'nodes':[0]}],'nodes':[{'name':name,'mesh':0}],'meshes':[{'primitives':[{'attributes':{'POSITION':0,'TEXCOORD_0':1},'material':0}]}],'materials':[{'pbrMetallicRoughness':{'baseColorTexture':{'index':0},'metallicFactor':0,'roughnessFactor':1},'doubleSided':True}],'textures':[{'sampler':0,'source':0}],'samplers':[{'magFilter':9728,'minFilter':9728,'wrapS':33071,'wrapT':33071}],'images':[{'bufferView':2,'mimeType':'image/png'}],'buffers':[{'byteLength':len(data)}],'bufferViews':[{'buffer':0,'byteOffset':0,'byteLength':len(pbytes)},{'buffer':0,'byteOffset':len(pbytes),'byteLength':len(ubytes)},{'buffer':0,'byteOffset':len(pbytes)+len(ubytes),'byteLength':len(png)}],'accessors':[{'bufferView':0,'componentType':5126,'count':len(pos),'type':'VEC3','min':[min(p[i] for p in pos) for i in range(3)],'max':[max(p[i] for p in pos) for i in range(3)]},{'bufferView':1,'componentType':5126,'count':len(pos),'type':'VEC2'}]}
-    js=json.dumps(doc,separators=(',',':')).encode();js+=b' '*(-len(js)%4)
-    (ROOT/'assets/characters/models'/f'{name}.glb').write_bytes(struct.pack('<III',0x46546c67,2,28+len(js)+len(data))+struct.pack('<II',len(js),0x4e4f534a)+js+struct.pack('<II',len(data),0x004e4942)+data)
-header=['// Generated by tools/build_characters.py\n#pragma once\nnamespace warva {\nstruct ModelFace { float p[9]; float color[3]; int part; float uv[6]; };']
-header.append(f'inline constexpr int characterAtlasWidth={W}, characterAtlasHeight={H};')
-header.append('inline constexpr unsigned char characterAtlasPixels[]={'+','.join(map(str,atlas.tobytes()))+'};')
-for name,fs in models:
-    uv=[uvs(f,fs) for f in fs];glb(name,fs,uv)
-    header.append(f'inline constexpr ModelFace {name}Model[]={{')
-    nums=lambda xs:','.join(f'{v:.6f}f' for v in xs)
-    for f,coords in zip(fs,uv):header.append('{{'+nums([v for p in f[:3] for v in p])+'},{'+nums(f[3])+'},'+str(f[4])+',{'+nums([v for p in coords for v in p])+'}},')
-    header.append('};');print(name,len(fs),'triangles, embedded nearest-filtered UV atlas')
-header.append('}')
-(ROOT/'src/CharacterModels.h').write_text('\n'.join(header)+'\n')
+def atlas_uv(name,local):
+    i=IDX[name]; u,v=local
+    return ((i%COLS*T+.5+u*(T-1))/W,(i//COLS*T+.5+v*(T-1))/H)
+
+def normal(ps):
+    a,b,c=ps; u=[b[i]-a[i] for i in range(3)]; v=[c[i]-a[i] for i in range(3)]
+    n=(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]); l=math.sqrt(sum(x*x for x in n))
+    return tuple(x/l for x in n)
+
+def glb(path, name, faces, png):
+    pos=[]; norms=[]; uv=[]
+    for ps,t,part,local in faces:
+        pos.extend(ps); norms.extend([normal(ps)]*3); uv.extend(atlas_uv(t,x) for x in local)
+    chunks=[b''.join(struct.pack('<3f',*p) for p in pos),b''.join(struct.pack('<3f',*p) for p in norms),b''.join(struct.pack('<2f',*p) for p in uv),png]
+    views=[]; data=b''
+    for i,ch in enumerate(chunks):
+        views.append({'buffer':0,'byteOffset':len(data),'byteLength':len(ch),**({'target':34962} if i<3 else {})}); data+=ch; data+=b'\0'*(-len(data)%4)
+    access=[{'bufferView':i,'componentType':5126,'count':len(pos),'type':kind} for i,kind in enumerate(['VEC3','VEC3','VEC2'])]
+    access[0].update(min=[min(p[i] for p in pos) for i in range(3)],max=[max(p[i] for p in pos) for i in range(3)])
+    doc={'asset':{'version':'2.0','generator':'WARVA Voxel V2.3'},'scene':0,'scenes':[{'nodes':[0]}],'nodes':[{'name':name,'mesh':0}], 'meshes':[{'primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'TEXCOORD_0':2},'material':0}]}], 'materials':[{'pbrMetallicRoughness':{'baseColorTexture':{'index':0},'metallicFactor':0,'roughnessFactor':1}}], 'textures':[{'sampler':0,'source':0}], 'samplers':[{'magFilter':9728,'minFilter':9728,'wrapS':33071,'wrapT':33071}], 'images':[{'bufferView':3,'mimeType':'image/png'}], 'buffers':[{'byteLength':len(data)}], 'bufferViews':views,'accessors':access}
+    js=json.dumps(doc,separators=(',',':')).encode(); js+=b' '*(-len(js)%4)
+    path.write_bytes(struct.pack('<III',0x46546c67,2,28+len(js)+len(data))+struct.pack('<II',len(js),0x4e4f534a)+js+struct.pack('<II',len(data),0x004e4942)+data)
+
+def generate(root):
+    root=Path(root); textures=root/'assets/characters/textures'; models=root/'assets/characters/models'; src=root/'src'
+    for p in (textures,models,src): p.mkdir(parents=True,exist_ok=True)
+    buf=io.BytesIO(); ATLAS.save(buf,format='PNG'); png=buf.getvalue(); (textures/'character-pixel-atlas.png').write_bytes(png)
+    hdr=['// Generated by tools/build_characters.py — WARVA Voxel V2.3','#pragma once','namespace warva {','struct ModelFace { float p[9]; float color[3]; int part; float uv[6]; };',f'inline constexpr int characterAtlasWidth={W}, characterAtlasHeight={H};','inline constexpr unsigned char characterAtlasPixels[]={'+','.join(map(str,ATLAS.tobytes()))+'};']
+    def nums(xs): return ','.join(f'{v:.6f}f' for v in xs)
+    for name,fs in MODELS.items():
+        glb(models/(name+'.glb'),name,fs,png); hdr.append(f'inline constexpr ModelFace {name}Model[]={{')
+        for ps,t,part,uv in fs:
+            rgb=TILES[t].getpixel((8,8)); coords=[atlas_uv(t,x) for x in uv]
+            hdr.append('{{'+nums(v for p in ps for v in p)+'},{'+nums(v/255 for v in rgb)+'},'+str(part)+',{'+nums(v for p in coords for v in p)+'}},')
+        hdr.append('};'); print(name,len(fs),'triangles')
+    hdr.append('}'); (src/'CharacterModels.h').write_text('\n'.join(hdr)+'\n',encoding='utf-8')
+
+OLD_LIGHT='const float light=.86f+.14f*std::floor(diffuse*3)/3;'
+NEW_LIGHT='const float light=.57f+.43f*std::floor(std::clamp(diffuse,0.0f,1.0f)*3.0f+0.0001f)/3.0f;'
+OLD_DIFF='std::abs((-.35f*n.x+.65f*n.y+.68f*n.z)/len)'
+NEW_DIFF='std::max(0.0f,(-.35f*n.x+.65f*n.y+.68f*n.z)/len)'
+
+def install(root):
+    root=Path(root); gen=root/'tools/build_characters.py'; raster=root/'src/CharacterRaster.h'
+    if not gen.is_file() or not raster.is_file() or not (root/'CMakeLists.txt').is_file():
+        raise SystemExit('Run from the WARVA repository root; no files changed.')
+    old=raster.read_text(); new=old
+    if OLD_LIGHT in new and OLD_DIFF in new:
+        new=new.replace(OLD_LIGHT,NEW_LIGHT).replace(OLD_DIFF,NEW_DIFF).replace('Soft quantized lighting, without triangulation noise on curved clothes.','Voxel lighting: four discrete directional light levels.')
+    elif NEW_LIGHT not in new or NEW_DIFF not in new:
+        raise SystemExit('CharacterRaster.h differs from the audited version; no files changed.')
+    paths=['assets/characters/textures/character-pixel-atlas.png','assets/characters/models/bapak.glb','assets/characters/models/emak.glb','src/CharacterModels.h','tools/build_characters.py','src/CharacterRaster.h']
+    with tempfile.TemporaryDirectory(prefix='warva-v2-') as td:
+        stage=Path(td); generate(stage)
+        (stage/'tools').mkdir(); (stage/'tools/build_characters.py').write_bytes(Path(__file__).read_bytes()); (stage/'src/CharacterRaster.h').write_text(new)
+        originals={p:(root/p).read_bytes() if (root/p).exists() else None for p in paths}
+        try:
+            for p in paths:
+                dest=root/p; dest.parent.mkdir(parents=True,exist_ok=True); dest.write_bytes((stage/p).read_bytes())
+        except BaseException:
+            for p,b in originals.items():
+                if b is not None: (root/p).write_bytes(b)
+                else: (root/p).unlink(missing_ok=True)
+            raise
+    print('Installed Voxel V2.3. Review git diff; rebuild with cmake --build build -j.')
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--install',action='store_true'); p.add_argument('--root',type=Path,default=None); args=p.parse_args()
+    if args.install: install(args.root or Path.cwd())
+    else: generate(args.root or Path(__file__).resolve().parents[1])
+if __name__=='__main__': main()

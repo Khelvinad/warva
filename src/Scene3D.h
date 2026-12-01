@@ -32,6 +32,7 @@ public:
         glm::vec3 color{1.0f};
         float alpha = 1.0f;
         float emissive = 0.0f;
+        glm::vec2 npcUV{-1.0f, -1.0f}; // negative: existing untextured world
     };
 
     struct Mesh {
@@ -53,6 +54,8 @@ private:
     Shader skyShader_;
     GLint viewProjLocation_ = -1;
     GLint eyeLocation_ = -1;
+    GLint npcAtlasLocation_ = -1;
+    GLuint npcAtlas_ = 0;
 
     GLuint litVao_ = 0;
     GLuint litVbo_ = 0;

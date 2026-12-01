@@ -41,9 +41,9 @@ inline std::vector<unsigned char> rasterCharacter(int choice, int width, int hei
         Point b{world[2].x-world[0].x,world[2].y-world[0].y,world[2].z-world[0].z};
         Point n{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
         const float len=std::sqrt(n.x*n.x+n.y*n.y+n.z*n.z);
-        // Soft quantized lighting, without triangulation noise on curved clothes.
-        const float diffuse=len>0?std::abs((-.35f*n.x+.65f*n.y+.68f*n.z)/len):1;
-        const float light=.86f+.14f*std::floor(diffuse*3)/3;
+        // Voxel lighting: four discrete directional light levels.
+        const float diffuse=len>0?std::max(0.0f,(-.35f*n.x+.65f*n.y+.68f*n.z)/len):1;
+        const float light=.57f+.43f*std::floor(std::clamp(diffuse,0.0f,1.0f)*3.0f+0.0001f)/3.0f;
         const int x0=std::max(0,int(std::floor(std::min({v[0].x,v[1].x,v[2].x}))));
         const int x1=std::min(width-1,int(std::ceil(std::max({v[0].x,v[1].x,v[2].x}))));
         const int y0=std::max(0,int(std::floor(std::min({v[0].y,v[1].y,v[2].y}))));
