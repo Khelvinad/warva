@@ -254,6 +254,7 @@ bool Renderer::init(std::string& error) {
 
     if (!createAtlas(error)) return false;
     if (!createSceneTarget(error)) return false;
+    if (!scene3d_.init(error)) return false;
     if (!createUiAssets(error)) return false;
 
     vertices_.reserve(16384);
@@ -264,6 +265,11 @@ bool Renderer::init(std::string& error) {
 }
 
 void Renderer::shutdown() {
+    scene3d_.shutdown();
+    if (sceneDepth_ != 0) {
+        glDeleteRenderbuffers(1, &sceneDepth_);
+        sceneDepth_ = 0;
+    }
     if (sceneFbo_ != 0) {
         glDeleteFramebuffers(1, &sceneFbo_);
         sceneFbo_ = 0;
@@ -414,6 +420,18 @@ bool Renderer::createSceneTarget(std::string& error) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
+    // The 3D scene needs a real depth buffer; the texture alone only stores
+    // colour. A renderbuffer keeps the extra allocation cheap and private.
+    glGenRenderbuffers(1, &sceneDepth_);
+    if (sceneDepth_ == 0) {
+        error = "glGenRenderbuffers failed for the scene depth target";
+        return false;
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth_);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kSceneWidth,
+                          kSceneHeight);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
     glGenFramebuffers(1, &sceneFbo_);
     if (sceneFbo_ == 0) {
         error = "glGenFramebuffers failed";
@@ -423,6 +441,8 @@ bool Renderer::createSceneTarget(std::string& error) {
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            sceneTexture_, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                              GL_RENDERBUFFER, sceneDepth_);
     const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
@@ -440,12 +460,10 @@ void Renderer::render(const World& world, int framebufferWidth,
     vertices_.clear();
     textVertices_.clear();
     if (menuPage == 0) {
-        drawBackground(world);
-        drawFloor(world);
-        drawHover(world);
-        drawShadows(world);
-        drawEntities(world);
-        flush(atlas_.id());
+        // The playable scene is a real perspective 3D render into the same
+        // low-resolution target, so the pixel-art presentation is preserved.
+        scene3d_.render(world, world.aspect());
+        glDisable(GL_DEPTH_TEST);
     } else {
         const int moment = static_cast<int>(uiTime * 1000.0f) % titleDurationMs_;
         int frame = 0;
@@ -685,7 +703,7 @@ void Renderer::beginFrame() {
     glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo_);
     glViewport(0, 0, kSceneWidth, kSceneHeight);
     glClearColor(0.055f, 0.042f, 0.035f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
 
 void Renderer::presentFrame(int framebufferWidth, int framebufferHeight) {
@@ -1046,6 +1064,11 @@ void Renderer::drawShadows(const World& world) {
             pushDiamond(foot.x, foot.y + 2.0f, 24.0f, 10.0f,
                         {0.0f, 0.0f, 0.0f, 0.28f});
             break;
+        case PropKind::Motorcycle:
+        case PropKind::Car:
+            pushDiamond(foot.x, foot.y + 2.0f, 42.0f, 16.0f,
+                        {0.0f, 0.0f, 0.0f, 0.30f});
+            break;
         }
     }
 }
@@ -1099,6 +1122,10 @@ void Renderer::drawEntities(const World& world) {
                 break;
             case PropKind::Crate:
                 drawCrate(foot, item.variant);
+                break;
+            case PropKind::Motorcycle:
+            case PropKind::Car:
+                // Vehicles only exist in the 3D scene.
                 break;
             }
         }
@@ -1409,133 +1436,251 @@ void Renderer::drawCrate(const glm::vec2& foot, int variant) {
 }
 
 void Renderer::drawWorldLabels(const World& world) {
-    const Character& player = world.characters().front();
-    const ScreenPoint playerFoot =
-        tileToScreen(player.position.x, player.position.y);
-    const float playerHead = playerFoot.y - 96.0f;
+    const Camera& camera = world.camera();
+    const float aspect = world.aspect();
 
-    const glm::vec4 labelFill{0.16f, 0.11f, 0.08f, 0.95f};
-    const glm::vec4 labelBorder{0.72f, 0.52f, 0.26f, 0.9f};
+    const glm::vec4 labelFill{0.16f, 0.11f, 0.08f, 0.94f};
+    const glm::vec4 labelBorder{0.72f, 0.52f, 0.26f, 0.92f};
     const glm::vec4 cream{0.96f, 0.89f, 0.72f, 1.0f};
+    const glm::vec4 gold{0.99f, 0.76f, 0.32f, 1.0f};
+    const glm::vec4 red{0.92f, 0.35f, 0.28f, 1.0f};
 
+    const std::vector<Character>& actors = world.characters();
+    if (actors.empty()) return;
+
+    auto projectActor = [&](const Character& c, float headHeight) {
+        return camera.project(tileToWorld(c.position, headHeight), aspect);
+    };
+    auto onScreen = [](const glm::vec2& p) {
+        return p.x > -80.0f && p.x < kVirtualWidth + 80.0f &&
+               p.y > -80.0f && p.y < kVirtualHeight + 120.0f;
+    };
+
+    // Staff marker so the player can pick their avatar out of the crowd.
     {
-        const float width = textWidth("KAMU", 2.0f) + 22.0f;
-        const float x = playerFoot.x - width * 0.5f;
-        const float y = playerHead - 30.0f;
-        pushRect(x - 2.0f, y - 2.0f, x + width + 2.0f, y + 24.0f,
-                 {0.06f, 0.045f, 0.035f, 0.85f});
-        pushRect(x, y, x + width, y + 22.0f, labelBorder);
-        pushRect(x + 2.0f, y + 2.0f, x + width - 2.0f, y + 20.0f, labelFill);
-        pushText(x + 11.0f, y + 4.0f, 2.0f, cream, "KAMU");
-        pushDiamond(playerFoot.x, y + 27.0f, 6.0f, 4.0f, labelBorder);
-        pushDiamond(playerFoot.x, y + 26.0f, 4.0f, 3.0f, labelFill);
+        const Character& staff = actors.front();
+        const glm::vec2 head = projectActor(staff, 2.25f);
+        if (onScreen(head)) {
+            const float width = textWidth("PELAYAN", 1.7f) + 18.0f;
+            const float x = std::clamp(head.x - width * 0.5f, 8.0f,
+                                       kVirtualWidth - width - 8.0f);
+            const float y = head.y - 30.0f;
+            pushRect(x - 2.0f, y - 2.0f, x + width + 2.0f, y + 22.0f,
+                     {0.06f, 0.045f, 0.035f, 0.72f});
+            pushRect(x, y, x + width, y + 20.0f, labelBorder);
+            pushRect(x + 2.0f, y + 2.0f, x + width - 2.0f, y + 18.0f,
+                     labelFill);
+            pushText(x + 9.0f, y + 3.0f, 1.7f, cream, "PELAYAN");
+            pushDiamond(head.x, y + 24.0f, 5.0f, 3.5f, labelBorder);
+        }
     }
 
-    const int tableIndex = world.hoveredTable();
-    if (tableIndex >= 0) {
-        const Table& table = world.tables()[static_cast<std::size_t>(tableIndex)];
-        const ScreenPoint foot = tileToScreen(table.position.x, table.position.y);
-        const std::string title = "MEJA " + std::to_string(tableIndex + 1);
-        const float width =
-            std::max(textWidth(title, 2.0f), textWidth("KOSONG", 2.0f)) + 22.0f;
-        const float x = std::clamp(foot.x - width * 0.5f, 12.0f,
-                                   kVirtualWidth - width - 12.0f);
-        const float y = foot.y - 126.0f;
+    for (std::size_t i = 1; i < actors.size(); ++i) {
+        const Character& c = actors[i];
+        if (c.state == CustomerState::Leaving) continue;
 
-        pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 47.0f,
-                 {0.06f, 0.045f, 0.035f, 0.85f});
-        pushPanel(x, y, x + width, y + 44.0f, labelFill, labelBorder);
-        pushText(x + 11.0f, y + 6.0f, 2.0f, cream, title);
-        pushText(x + 11.0f, y + 26.0f, 2.0f, {0.95f, 0.72f, 0.33f, 1.0f},
-                 "KOSONG");
-        pushDiamond(foot.x, y + 48.0f, 6.0f, 4.0f, labelBorder);
-        pushDiamond(foot.x, y + 47.0f, 4.0f, 3.0f, labelFill);
+        const float headHeight = (c.state == CustomerState::Seated ||
+                                  c.state == CustomerState::OrderReady)
+                                     ? 1.65f
+                                     : 2.2f;
+        const glm::vec2 head = projectActor(c, headHeight);
+        if (!onScreen(head)) continue;
+
+        const bool hovered = world.hoveredCustomer() == c.id;
+        if (c.state == CustomerState::OrderReady) {
+            // Ready bubble: hard pulse keeps it readable over the dusk scene.
+            const float pulse = 0.5f + 0.5f * std::sin(world.elapsed() * 6.0f);
+            const std::string text = "PESANAN!";
+            const float width = textWidth(text, 2.0f) + 26.0f;
+            const float x = std::clamp(head.x - width * 0.5f, 8.0f,
+                                       kVirtualWidth - width - 8.0f);
+            const float y = head.y - 58.0f;
+
+            pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 37.0f,
+                     {0.08f, 0.05f, 0.02f, 0.9f});
+            pushPanel(x, y, x + width, y + 34.0f,
+                      {0.30f + 0.14f * pulse, 0.17f, 0.06f, 0.97f},
+                      hovered ? cream : gold);
+            pushText(x + 13.0f, y + 9.0f, 2.0f, gold, text);
+            // Speech tail pointing at the customer.
+            pushDiamond(head.x, y + 39.0f, 7.0f, 5.0f, gold);
+            pushDiamond(head.x, y + 38.0f, 4.0f, 3.0f, {0.24f, 0.14f, 0.05f, 1.0f});
+        } else if (c.state == CustomerState::Seated) {
+            // Small order/progress bubble while the kitchen is cooking, then a
+            // patience bar that drains toward the angry exit.
+            const float width = 68.0f;
+            const float x = std::clamp(head.x - width * 0.5f, 8.0f,
+                                       kVirtualWidth - width - 8.0f);
+            const float y = head.y - 48.0f;
+            const float ratio = std::clamp(
+                c.patience / std::max(0.001f, world.patienceMax()), 0.0f, 1.0f);
+
+            pushRect(x - 2.0f, y - 2.0f, x + width + 2.0f, y + 14.0f,
+                     {0.05f, 0.04f, 0.03f, 0.8f});
+            pushRect(x, y, x + width, y + 12.0f, {0.16f, 0.13f, 0.10f, 0.92f});
+            const glm::vec4 bar = ratio > 0.55f
+                                      ? glm::vec4{0.44f, 0.78f, 0.42f, 1.0f}
+                                      : (ratio > 0.25f ? gold : red);
+            pushRect(x + 1.0f, y + 1.0f, x + 1.0f + (width - 2.0f) * ratio,
+                     y + 11.0f, bar);
+
+            if (hovered) {
+                pushText(x + width + 6.0f, y - 6.0f, 1.6f, cream, "MENUNGGU");
+            }
+        }
     }
 }
 
 void Renderer::drawHud(const World& world) {
     const glm::vec4 cream{0.96f, 0.89f, 0.72f, 1.0f};
     const glm::vec4 gold{0.98f, 0.72f, 0.36f, 1.0f};
-    const glm::vec4 muted{0.62f, 0.72f, 0.79f, 1.0f};
-    const glm::vec4 panelFill{0.055f, 0.095f, 0.15f, 0.97f};
-    const glm::vec4 panelBorder{0.28f, 0.48f, 0.59f, 1.0f};
+    const glm::vec4 muted{0.66f, 0.75f, 0.80f, 1.0f};
+    const glm::vec4 panelFill{0.055f, 0.085f, 0.115f, 0.95f};
+    const glm::vec4 panelBorder{0.30f, 0.46f, 0.50f, 1.0f};
+    const glm::vec4 red{0.90f, 0.33f, 0.26f, 1.0f};
 
-    // Vignette keeps the eye on the floor and gives the HUD contrast.
-    pushGradientRect(0.0f, 0.0f, kVirtualWidth, 110.0f,
-                     {0.0f, 0.0f, 0.0f, 0.50f}, {0.0f, 0.0f, 0.0f, 0.50f},
+    // Soft vignette gives the pixel UI a screen-print feel.
+    pushGradientRect(0.0f, 0.0f, kVirtualWidth, 118.0f,
+                     {0.0f, 0.0f, 0.0f, 0.48f}, {0.0f, 0.0f, 0.0f, 0.48f},
                      {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f});
-    pushGradientRect(0.0f, 610.0f, kVirtualWidth, kVirtualHeight,
+    pushGradientRect(0.0f, 600.0f, kVirtualWidth, kVirtualHeight,
                      {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},
-                     {0.0f, 0.0f, 0.0f, 0.55f}, {0.0f, 0.0f, 0.0f, 0.55f});
-    pushGradientRect(0.0f, 0.0f, 110.0f, kVirtualHeight,
-                     {0.0f, 0.0f, 0.0f, 0.35f}, {0.0f, 0.0f, 0.0f, 0.0f},
-                     {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.35f});
-    pushGradientRect(1170.0f, 0.0f, kVirtualWidth, kVirtualHeight,
-                     {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.35f},
-                     {0.0f, 0.0f, 0.0f, 0.35f}, {0.0f, 0.0f, 0.0f, 0.0f});
+                     {0.0f, 0.0f, 0.0f, 0.58f}, {0.0f, 0.0f, 0.0f, 0.58f});
 
+    // --- Coin / target panel -------------------------------------------------
+    pushPanel(24.0f, 20.0f, 404.0f, 112.0f, panelFill, panelBorder);
+    pushText(40.0f, 30.0f, 1.8f, muted, "KOIN");
+    pushText(40.0f, 50.0f, 4.6f, gold, std::to_string(world.coins()));
+    const std::string target = "/ " + std::to_string(world.coinTarget());
+    pushText(40.0f + textWidth(std::to_string(world.coins()), 4.6f) + 10.0f,
+             60.0f, 2.2f, cream, target);
+    pushRect(40.0f, 96.0f, 388.0f, 104.0f, {0.10f, 0.13f, 0.15f, 1.0f});
+    const float coinRatio = std::clamp(
+        static_cast<float>(world.coins()) /
+            std::max(1, world.coinTarget()), 0.0f, 1.0f);
+    pushRect(40.0f, 96.0f, 40.0f + 348.0f * coinRatio, 104.0f, gold);
+    pushDiamond(374.0f, 40.0f, 12.0f, 12.0f, {0.55f, 0.37f, 0.12f, 1.0f});
+    pushDiamond(374.0f, 40.0f, 8.0f, 8.0f, gold);
+
+    // --- Time / reputation / customers --------------------------------------
+    pushPanel(856.0f, 20.0f, 1256.0f, 112.0f, panelFill, panelBorder);
+    pushLine(1010.0f, 30.0f, 1010.0f, 90.0f, 2.0f,
+             {panelBorder.r, panelBorder.g, panelBorder.b, 0.45f});
+
+    pushText(872.0f, 28.0f, 1.6f, muted, "WAKTU");
+    const int seconds = std::max(0, static_cast<int>(std::ceil(world.timeLeft())));
+    char clock[8];
+    std::snprintf(clock, sizeof(clock), "%d:%02d", seconds / 60, seconds % 60);
+    pushText(872.0f, 46.0f, 3.2f, world.timeLeft() < 15.0f ? red : cream, clock);
+    pushRect(872.0f, 84.0f, 994.0f, 92.0f, {0.10f, 0.13f, 0.15f, 1.0f});
+    const float timeRatio = std::clamp(
+        world.timeLeft() / std::max(0.001f, world.shiftLength()), 0.0f, 1.0f);
+    pushRect(872.0f, 84.0f, 872.0f + 122.0f * timeRatio, 92.0f,
+             world.timeLeft() < 15.0f ? red : muted);
+
+    pushText(1030.0f, 28.0f, 1.6f, muted, "REPUTASI");
+    for (int i = 0; i < world.maxReputation(); ++i) {
+        const bool active = i < world.reputation();
+        const float cx = 1042.0f + static_cast<float>(i) * 30.0f;
+        pushDiamond(cx, 58.0f, 10.0f, 9.0f,
+                    active ? red : glm::vec4{0.24f, 0.22f, 0.22f, 1.0f});
+        pushDiamond(cx, 58.0f, 5.5f, 5.0f,
+                    active ? gold : glm::vec4{0.13f, 0.13f, 0.14f, 1.0f});
+    }
+    pushText(1030.0f, 78.0f, 1.6f, cream,
+             "LAYAN " + std::to_string(world.served()) + "   HILANG " +
+                 std::to_string(world.lostCustomers()));
+
+    // --- Intro banner -------------------------------------------------------
     const float elapsed = world.elapsed();
-    if (elapsed < 9.0f) {
-        const float alpha = elapsed < 6.0f ? 1.0f : 1.0f - (elapsed - 6.0f) / 3.0f;
-        const std::string text = "SELAMAT DATANG DI WARUNG JAVA";
-        const float width = textWidth(text, 2.0f) + 40.0f;
+    if (elapsed < 9.0f && world.result() == ShiftResult::Playing) {
+        const float alpha =
+            elapsed < 6.0f ? 1.0f : 1.0f - (elapsed - 6.0f) / 3.0f;
+        const std::string text = "KLIK PELANGGAN SAAT PESANAN SIAP";
+        const float width = textWidth(text, 2.0f) + 44.0f;
         const float x = (kVirtualWidth - width) * 0.5f;
-        const float y = 550.0f;
+        const float y = 596.0f;
         pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 37.0f,
                  {0.06f, 0.045f, 0.035f, 0.75f * alpha});
         pushRect(x, y, x + width, y + 34.0f,
-                 {0.16f, 0.11f, 0.08f, 0.88f * alpha});
+                 {0.13f, 0.10f, 0.07f, 0.9f * alpha});
         pushLine(x + 10.0f, y + 3.0f, x + width - 10.0f, y + 3.0f, 2.0f,
-                 {gold.r, gold.g, gold.b, 0.65f * alpha});
-        pushText(x + 20.0f, y + 10.0f, 2.0f,
+                 {gold.r, gold.g, gold.b, 0.7f * alpha});
+        pushText(x + 22.0f, y + 9.0f, 2.0f,
                  {cream.r, cream.g, cream.b, alpha}, text);
     }
 
-    // Hanging wooden sign.
-    pushLine(62.0f, 0.0f, 54.0f, 26.0f, 3.0f, {0.30f, 0.20f, 0.12f, 1.0f});
-    pushLine(306.0f, 0.0f, 314.0f, 26.0f, 3.0f, {0.30f, 0.20f, 0.12f, 1.0f});
-    pushPanel(24.0f, 24.0f, 344.0f, 122.0f, panelFill, panelBorder);
-    pushRect(30.0f, 102.0f, 338.0f, 116.0f, {0.55f, 0.14f, 0.12f, 1.0f});
-    pushText(42.0f, 36.0f, 4.0f, cream, "WARVA");
-    pushText(44.0f, 84.0f, 2.0f, gold, "WARUNG JAVA");
-    pushDiamond(316.0f, 46.0f, 5.0f, 5.0f, {0.78f, 0.22f, 0.18f, 1.0f});
-    pushDiamond(316.0f, 58.0f, 3.5f, 3.5f, {0.94f, 0.86f, 0.66f, 1.0f});
+    // --- Toast --------------------------------------------------------------
+    if (world.toastTimer() > 0.0f && !world.toast().empty()) {
+        const float alpha =
+            std::clamp(world.toastTimer() / 0.45f, 0.0f, 1.0f);
+        const float width = textWidth(world.toast(), 2.2f) + 40.0f;
+        const float x = (kVirtualWidth - width) * 0.5f;
+        const float y = 520.0f;
+        pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 37.0f,
+                 {0.05f, 0.04f, 0.02f, 0.8f * alpha});
+        pushPanel(x, y, x + width, y + 34.0f,
+                  {0.22f, 0.15f, 0.06f, 0.95f * alpha},
+                  {gold.r, gold.g, gold.b, alpha});
+        pushText(x + 20.0f, y + 9.0f, 2.2f,
+                 {cream.r, cream.g, cream.b, alpha}, world.toast());
+    }
 
-    // Day / clock / cash panel.
-    pushPanel(920.0f, 24.0f, 1256.0f, 122.0f, panelFill, panelBorder);
-    pushLine(1032.0f, 36.0f, 1032.0f, 110.0f, 2.0f,
-             {panelBorder.r, panelBorder.g, panelBorder.b, 0.45f});
-    pushLine(1144.0f, 36.0f, 1144.0f, 110.0f, 2.0f,
-             {panelBorder.r, panelBorder.g, panelBorder.b, 0.45f});
+    // --- Bottom control strip ----------------------------------------------
+    pushPanel(24.0f, 646.0f, 640.0f, 700.0f, panelFill, panelBorder);
+    pushKeycap(40.0f, 654.0f, "KLIK");
+    pushText(116.0f, 659.0f, 1.8f, cream, "LAYANI PELANGGAN");
+    pushKeycap(362.0f, 654.0f, "ESC");
+    pushText(416.0f, 659.0f, 1.8f, cream, "MENU");
+    pushKeycap(500.0f, 654.0f, "F11");
+    pushText(554.0f, 659.0f, 1.8f, cream, "PENUH");
 
-    const int totalMinutes = 7 * 60 + static_cast<int>(elapsed * 2.0f);
-    char clock[8];
-    std::snprintf(clock, sizeof(clock), "%02d:%02d", (totalMinutes / 60) % 24,
-                  totalMinutes % 60);
+    pushPanel(912.0f, 646.0f, 1256.0f, 700.0f, panelFill, panelBorder);
+    pushText(928.0f, 652.0f, 1.7f, muted, "WARUNG JAVA");
+    pushText(928.0f, 672.0f, 1.7f, gold, "SHIFT 90 DETIK");
 
-    auto centered = [&](float centerX, float y, float scale,
-                        const glm::vec4& color, const std::string& text) {
-        pushText(centerX - textWidth(text, scale) * 0.5f, y, scale, color, text);
-    };
-    centered(976.0f, 36.0f, 2.0f, muted, "HARI");
-    centered(976.0f, 66.0f, 3.0f, cream, "1");
-    centered(1088.0f, 36.0f, 2.0f, muted, "WAKTU");
-    centered(1088.0f, 66.0f, 3.0f, cream, clock);
-    centered(1200.0f, 36.0f, 2.0f, muted, "KAS");
-    centered(1200.0f, 66.0f, 3.0f, cream, "RP 0");
+    // --- Result overlay -----------------------------------------------------
+    if (world.result() != ShiftResult::Playing) {
+        const bool won = world.result() == ShiftResult::Won;
+        pushRect(0.0f, 0.0f, kVirtualWidth, kVirtualHeight,
+                 {0.02f, 0.02f, 0.03f, 0.55f});
+        pushPanel(340.0f, 214.0f, 940.0f, 522.0f, panelFill, panelBorder);
+        pushRect(340.0f, 214.0f, 940.0f, 224.0f, won ? gold : red);
 
-    // Controls.
-    pushPanel(24.0f, 606.0f, 560.0f, 696.0f, panelFill, panelBorder);
-    pushKeycap(40.0f, 616.0f, "WASD");
-    pushText(114.0f, 621.0f, 2.0f, cream, "JALAN");
-    pushKeycap(214.0f, 616.0f, "SHIFT");
-    pushText(296.0f, 621.0f, 2.0f, cream, "LARI");
-    pushKeycap(360.0f, 616.0f, "ESC");
-    pushText(420.0f, 621.0f, 2.0f, cream, "KELUAR");
-    pushKeycap(40.0f, 650.0f, "KLIK");
-    pushText(114.0f, 655.0f, 2.0f, cream, "MENUJU TITIK");
-    pushKeycap(300.0f, 650.0f, "F11");
-    pushText(358.0f, 655.0f, 2.0f, cream, "LAYAR PENUH");
+        const std::string title = won ? "SHIFT BERHASIL!" : "SHIFT GAGAL!";
+        const float titleScale = 4.2f;
+        pushText(640.0f - textWidth(title, titleScale) * 0.5f, 246.0f,
+                 titleScale, won ? gold : red, title);
+        pushText(640.0f - textWidth("WARUNG JAVA", 2.0f) * 0.5f, 300.0f, 2.0f,
+                 muted, "WARUNG JAVA");
+
+        const std::string coinsText =
+            "KOIN " + std::to_string(world.coins()) + " / " +
+            std::to_string(world.coinTarget());
+        pushText(390.0f, 344.0f, 2.2f, cream, coinsText);
+        pushText(390.0f, 374.0f, 2.2f, cream,
+                 "DILAYANI " + std::to_string(world.served()));
+        pushText(390.0f, 404.0f, 2.2f, cream,
+                 "HILANG " + std::to_string(world.lostCustomers()));
+        pushText(700.0f, 344.0f, 2.2f, muted, "REPUTASI");
+        for (int i = 0; i < world.maxReputation(); ++i) {
+            const bool active = i < world.reputation();
+            const float cx = 724.0f + static_cast<float>(i) * 34.0f;
+            pushDiamond(cx, 390.0f, 13.0f, 12.0f,
+                        active ? red : glm::vec4{0.24f, 0.22f, 0.22f, 1.0f});
+            pushDiamond(cx, 390.0f, 7.0f, 6.5f,
+                        active ? gold : glm::vec4{0.13f, 0.13f, 0.14f, 1.0f});
+        }
+
+        pushLine(370.0f, 446.0f, 910.0f, 446.0f, 2.0f,
+                 {panelBorder.r, panelBorder.g, panelBorder.b, 0.5f});
+        const std::string again = "TEKAN R UNTUK MAIN LAGI";
+        pushText(640.0f - textWidth(again, 2.0f) * 0.5f, 462.0f, 2.0f, gold,
+                 again);
+        const std::string menu = "ESC KEMBALI KE MENU";
+        pushText(640.0f - textWidth(menu, 1.8f) * 0.5f, 490.0f, 1.8f, muted,
+                 menu);
+    }
 }
 
 void Renderer::pushQuad(float centerX, float bottomY, float width, float height,

@@ -87,6 +87,7 @@ add_executable(warva
     src/Texture.cpp
     src/World.cpp
     src/Renderer.cpp
+    src/Scene3D.cpp
 )
 target_include_directories(warva PRIVATE src third_party)
 include(cmake/EmbedAssets.cmake)

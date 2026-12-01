@@ -82,13 +82,32 @@ int App::run() {
         const bool creditsKey = glfwGetKey(window_, GLFW_KEY_C) == GLFW_PRESS;
         const bool helpKey = glfwGetKey(window_, GLFW_KEY_S) == GLFW_PRESS;
         if (escape && !escapeDown_) {
-            if (menuPage_ == 2 || menuPage_ == 3) menuPage_ = 1;
-            else glfwSetWindowShouldClose(window_, GLFW_TRUE);
+            if (menuPage_ == 0 || menuPage_ == 2 || menuPage_ == 3) {
+                menuPage_ = 1;
+            } else {
+                glfwSetWindowShouldClose(window_, GLFW_TRUE);
+            }
         }
         escapeDown_ = escape;
         const bool f11Now = glfwGetKey(window_, GLFW_KEY_F11) == GLFW_PRESS;
         if (f11Now && !f11Down_) toggleFullscreen();
         f11Down_ = f11Now;
+
+        // After a finished shift the R key starts a fresh run without a detour
+        // through the title screen.
+        const bool restartNow = glfwGetKey(window_, GLFW_KEY_R) == GLFW_PRESS;
+        if (restartNow && !restartDown_ && menuPage_ == 0 &&
+            world_.result() != ShiftResult::Playing) {
+            world_.restart();
+            accumulator = 0.0;
+        }
+        restartDown_ = restartNow;
+
+        const auto startGame = [&]() {
+            world_.restart();
+            accumulator = 0.0;
+            menuPage_ = 0;
+        };
 
         input_.beginFrame();
 
@@ -109,7 +128,7 @@ int App::run() {
                 };
                 if (input_.consumeClick()) {
                     if (menuPage_==1) {
-                        if (inside(490,321,300,58)) menuPage_=0;
+                        if (inside(490,321,300,58)) startGame();
                         else if (inside(490,397,300,58)) menuPage_=3;
                         else if (inside(490,473,300,58)) menuPage_=2;
                         else if (inside(490,549,300,58))
@@ -119,7 +138,7 @@ int App::run() {
                     else if (menuPage_==3 && inside(408,474,464,58))
                         animatedBackground_=!animatedBackground_;
                 }
-                if (menuPage_ == 1 && enter) menuPage_ = 0;
+                if (menuPage_ == 1 && enter) startGame();
                 if (menuPage_ == 1 && creditsKey) menuPage_ = 2;
                 if (menuPage_ == 1 && helpKey) menuPage_ = 3;
             }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Scene3D.h"
 #include "Shader.h"
 #include "Texture.h"
 #include "World.h"
@@ -108,6 +109,8 @@ private:
     GLuint vbo_ = 0;
     GLuint sceneFbo_ = 0;
     GLuint sceneTexture_ = 0;
+    GLuint sceneDepth_ = 0;
+    Scene3D scene3d_;
     GLint projectionLocation_ = -1;
     GLint textureLocation_ = -1;
     GLint pixelSizeLocation_ = -1;

@@ -1,27 +1,65 @@
 #pragma once
 
+#include "Camera.h"
 #include "Iso.h"
 
 #include <glm/glm.hpp>
 
+#include <random>
+#include <string>
 #include <vector>
 
 namespace warva {
 
 class Input;
 
+constexpr int kGridSize = 14;
+constexpr float kGridCenter = static_cast<float>(kGridSize) * 0.5f;
+
+// Tile coordinates run from 0..kGridSize on both axes. World space centres the
+// board on the origin and uses metres, with Y pointing up.
+inline glm::vec3 tileToWorld(const glm::vec2& tile, float elevation = 0.0f) {
+    return {tile.x - kGridCenter, elevation, tile.y - kGridCenter};
+}
+
+enum class ShiftResult {
+    Playing,
+    Won,
+    Lost,
+};
+
+enum class CustomerState {
+    WalkingIn,
+    Seated,
+    OrderReady,
+    Eating,
+    Leaving,
+};
+
 struct Character {
     int id = 0;
-    int variant = 0; // 0 = player/staff, 1 = student, 2 = cook, 3 = customer
+    int variant = 0; // 0 = player/staff, 3 = customer
     bool player = false;
     bool moving = false;
     int facing = 1;          // 1 = right, -1 = left
     glm::vec2 position{0.0f}; // continuous tile coordinates
     glm::vec2 target{0.0f};
+
+    // Simplified service loop state.
+    int color = 0; // palette pick for the 3D character
+    int seat = -1; // table index, -1 when not seated
+    CustomerState state = CustomerState::Seated;
+    bool leavingAngry = false;
+    float patience = 0.0f;
+    float cookLeft = 0.0f;
+    float eatLeft = 0.0f;
+    float walkPhase = 0.0f;
+    float heading = 0.0f; // radians, 0 = +Z
 };
 
 struct Table {
     glm::vec2 position{0.0f}; // tile coordinates
+    int guestId = -1;         // character id, -1 when free
 };
 
 enum class PropKind {
@@ -29,6 +67,8 @@ enum class PropKind {
     Plant,
     Barrel,
     Crate,
+    Motorcycle,
+    Car,
 };
 
 struct Prop {
@@ -58,10 +98,17 @@ class World {
 public:
     World();
 
+    // Starts a fresh 90 second shift. Called by the constructor and whenever
+    // the player starts the game from the main menu.
+    void restart();
+
     // Reads mouse/keyboard state and applies commands. Called once per frame,
     // before the fixed-step update, so a click is never lost.
     void handleInput(Input& input);
     void update(float dt);
+
+    const Camera& camera() const { return camera_; }
+    float aspect() const { return kVirtualWidth / kVirtualHeight; }
 
     const std::vector<Character>& characters() const { return characters_; }
     const std::vector<Table>& tables() const { return tables_; }
@@ -77,27 +124,83 @@ public:
     int hoverY() const { return hoverY_; }
     int hoveredTable() const { return hoveredTable_; }
 
-    // Returns drawables sorted by foot screen Y, then layer, then id.
+    // Simplified shift state used by the HUD.
+    ShiftResult result() const { return result_; }
+    float timeLeft() const { return timeLeft_; }
+    float shiftLength() const { return shiftLength_; }
+    int coins() const { return coins_; }
+    int coinTarget() const { return coinTarget_; }
+    int reputation() const { return reputation_; }
+    int maxReputation() const { return kMaxReputation; }
+    int served() const { return served_; }
+    int lostCustomers() const { return lostCustomers_; }
+    int orderValue() const { return kOrderValue; }
+    float patienceMax() const;
+
+    int hoveredCustomer() const { return hoveredCustomer_; }
+    int servingCustomer() const { return servingCustomer_; }
+    bool staffBusy() const { return servingCustomer_ >= 0 || staffReturning(); }
+
+    const std::string& toast() const { return toast_; }
+    float toastTimer() const { return toastTimer_; }
+
+    // Returns drawables sorted by foot screen Y, then layer, then id. Kept for
+    // the legacy 2D pass; the 3D scene sorts with the depth buffer instead.
     std::vector<Renderable> renderables() const;
 
 private:
-    bool inBounds(int x, int y) const;
-    bool occupied(int x, int y, int ignoreCharacterId) const;
-    bool canStandAt(const glm::vec2& position, int ignoreCharacterId) const;
+    static constexpr int kMaxReputation = 3;
+    static constexpr int kOrderValue = 20;
 
-    int gridWidth_ = 14;
-    int gridHeight_ = 14;
+    void handleServeClick(const glm::vec2& tilePoint);
+    int customerAt(const glm::vec2& tilePoint, float radius) const;
+    Character* findCharacter(int id);
+    const Character* findCharacter(int id) const;
+    int freeTable() const;
+    void spawnCustomer();
+    void startServe(const Character& customer);
+    void finishServe();
+    void beginLeaving(Character& customer, bool angry);
+    bool moveCharacter(Character& character, float speed, float dt);
+    bool staffReturning() const;
+    void setToast(const std::string& message, float seconds = 2.2f);
+    float nextSpawnDelay();
+
+    Camera camera_;
+    int gridWidth_ = kGridSize;
+    int gridHeight_ = kGridSize;
     float elapsed_ = 0.0f;
     std::vector<Character> characters_;
     std::vector<Table> tables_;
     std::vector<Prop> props_;
+
+    // Legacy hover data still consumed by the old 2D helpers.
     int hoverX_ = -1;
     int hoverY_ = -1;
     int hoveredTable_ = -1;
     bool hoverValid_ = false;
     bool hoverBlocked_ = false;
-    ScreenPoint moveAxis_{0.0f, 0.0f};
-    bool sprint_ = false;
+
+    // Shift state.
+    ShiftResult result_ = ShiftResult::Playing;
+    float shiftLength_ = 90.0f;
+    float timeLeft_ = 90.0f;
+    int coinTarget_ = 100;
+    int coins_ = 0;
+    int reputation_ = kMaxReputation;
+    int served_ = 0;
+    int lostCustomers_ = 0;
+    float spawnTimer_ = 1.2f;
+    int hoveredCustomer_ = -1;
+    int servingCustomer_ = -1;
+    glm::vec2 servePoint_{0.0f};
+    glm::vec2 staffHome_{3.2f, 3.4f};
+    glm::vec2 entrance_{13.2f, 12.8f};
+    std::string toast_;
+    float toastTimer_ = 0.0f;
+    float introTimer_ = 0.0f;
+
+    std::mt19937 rng_{20240501u};
     int nextId_ = 0;
 };
 

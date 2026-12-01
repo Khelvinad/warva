@@ -8,177 +8,380 @@
 namespace warva {
 namespace {
 
-constexpr float kPlayerRadius = 0.30f;
-constexpr float kCharacterRadius = 0.42f;
-constexpr float kWalkSpeed = 3.4f;
-constexpr float kSprintSpeed = 5.4f;
+constexpr float kStaffSpeed = 3.7f;
+constexpr float kCustomerSpeed = 2.5f;
+constexpr float kPatience = 16.0f;
+constexpr float kCookTime = 3.0f;
+constexpr float kEatTime = 2.6f;
+constexpr float kArriveRadius = 0.06f;
 
-bool insideRect(const glm::vec2& point, const glm::vec2& center,
-                const glm::vec2& halfExtents) {
-    return std::fabs(point.x - center.x) <= halfExtents.x &&
-           std::fabs(point.y - center.y) <= halfExtents.y;
+glm::vec2 tableSpot(const glm::vec2& table) { return table + glm::vec2{0.0f, 0.95f}; }
+
+void faceHeading(Character& character, const glm::vec2& delta) {
+    if (glm::length(delta) > 0.0001f) {
+        character.heading = std::atan2(delta.x, delta.y);
+        if (std::fabs(delta.x) > 0.02f) character.facing = delta.x > 0.0f ? 1 : -1;
+    }
 }
 
 } // namespace
 
-World::World() {
-    Character player;
-    player.id = nextId_++;
-    player.variant = 0;
-    player.player = true;
-    player.position = {5.5f, 6.2f};
-    player.target = player.position;
-    characters_.push_back(player);
+World::World() { restart(); }
 
-    Character student;
-    student.id = nextId_++;
-    student.variant = 1;
-    student.position = {8.6f, 4.7f};
-    student.target = student.position;
-    student.facing = -1;
-    characters_.push_back(student);
+void World::restart() {
+    elapsed_ = 0.0f;
+    characters_.clear();
+    tables_.clear();
+    props_.clear();
 
-    Character cook;
-    cook.id = nextId_++;
-    cook.variant = 2;
-    cook.position = {4.3f, 1.2f};
-    cook.target = cook.position;
-    cook.facing = -1;
-    characters_.push_back(cook);
+    result_ = ShiftResult::Playing;
+    timeLeft_ = shiftLength_;
+    coins_ = 0;
+    reputation_ = kMaxReputation;
+    served_ = 0;
+    lostCustomers_ = 0;
+    spawnTimer_ = 1.5f;
+    hoveredCustomer_ = -1;
+    servingCustomer_ = -1;
+    toast_.clear();
+    toastTimer_ = 0.0f;
+    introTimer_ = 0.0f;
+    hoveredTable_ = -1;
+    hoverValid_ = false;
+    hoverBlocked_ = false;
 
-    Character customer;
-    customer.id = nextId_++;
-    customer.variant = 3;
-    customer.position = {9.2f, 7.0f};
-    customer.target = customer.position;
-    customer.facing = -1;
-    characters_.push_back(customer);
+    Character staff;
+    staff.id = nextId_++;
+    staff.variant = 0;
+    staff.player = true;
+    staff.color = 0;
+    staff.position = staffHome_;
+    staff.target = staffHome_;
+    staff.state = CustomerState::Seated;
+    characters_.push_back(staff);
 
-    // Tables are placed on whole tiles so hovering and collision stay simple.
-    tables_.push_back({{8.0f, 3.0f}});
-    tables_.push_back({{2.0f, 5.0f}});
-    tables_.push_back({{10.0f, 6.0f}});
-    tables_.push_back({{3.0f, 8.0f}});
-    tables_.push_back({{8.0f, 8.0f}});
-    tables_.push_back({{5.0f, 10.0f}});
+    tables_.push_back({{8.0f, 4.6f}, -1});
+    tables_.push_back({{4.2f, 7.6f}, -1});
+    tables_.push_back({{9.6f, 9.2f}, -1});
 
-    props_.push_back({PropKind::Counter, {2.2f, 1.6f}, 0, true, {1.5f, 0.75f}});
-    props_.push_back({PropKind::Plant, {0.3f, 3.2f}, 0, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Plant, {13.2f, 3.0f}, 1, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Plant, {11.3f, 5.0f}, 1, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Plant, {10.7f, 10.6f}, 2, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Plant, {12.5f, 12.3f}, 0, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Plant, {0.4f, 10.5f}, 1, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Plant, {2.4f, 12.6f}, 2, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Plant, {6.5f, 0.3f}, 0, true, {0.35f, 0.35f}});
-    props_.push_back({PropKind::Barrel, {0.5f, 5.3f}, 0, true, {0.30f, 0.30f}});
-    props_.push_back({PropKind::Barrel, {11.0f, 8.8f}, 0, true, {0.30f, 0.30f}});
-    props_.push_back({PropKind::Barrel, {13.0f, 6.8f}, 0, true, {0.30f, 0.30f}});
-    props_.push_back({PropKind::Barrel, {4.6f, 12.6f}, 0, true, {0.30f, 0.30f}});
-    props_.push_back({PropKind::Crate, {5.2f, 0.5f}, 0, true, {0.40f, 0.40f}});
-    props_.push_back({PropKind::Crate, {0.8f, 7.6f}, 1, true, {0.40f, 0.40f}});
-    props_.push_back({PropKind::Crate, {12.8f, 10.4f}, 1, true, {0.40f, 0.40f}});
-    props_.push_back({PropKind::Crate, {1.2f, 12.0f}, 0, true, {0.40f, 0.40f}});
-    props_.push_back({PropKind::Crate, {0.9f, 0.4f}, 0, true, {0.40f, 0.40f}});
+    // The warung building itself is drawn by the 3D scene; this prop keeps the
+    // legacy 2D layout code compiling and marks the counter footprint.
+    props_.push_back({PropKind::Counter, {2.6f, 1.9f}, 0, true, {1.6f, 0.6f}});
+    props_.push_back({PropKind::Plant, {0.7f, 3.4f}, 0, true, {0.35f, 0.35f}});
+    props_.push_back({PropKind::Plant, {13.0f, 3.6f}, 1, true, {0.35f, 0.35f}});
+    props_.push_back({PropKind::Plant, {1.0f, 9.6f}, 1, true, {0.35f, 0.35f}});
+    props_.push_back({PropKind::Plant, {11.8f, 12.2f}, 2, true, {0.35f, 0.35f}});
+    props_.push_back({PropKind::Barrel, {6.6f, 1.2f}, 0, true, {0.30f, 0.30f}});
+    props_.push_back({PropKind::Barrel, {12.6f, 6.4f}, 0, true, {0.30f, 0.30f}});
+    props_.push_back({PropKind::Crate, {0.9f, 6.2f}, 0, true, {0.40f, 0.40f}});
+    props_.push_back({PropKind::Crate, {5.8f, 12.6f}, 1, true, {0.40f, 0.40f}});
+    props_.push_back({PropKind::Motorcycle, {12.1f, 10.4f}, 0, true,
+                      {0.55f, 0.30f}});
 }
 
 void World::handleInput(Input& input) {
     const ScreenPoint mouse = input.mouseVirtual();
-    int tileX = -1;
-    int tileY = -1;
-    if (insideVirtualScreen(mouse.x, mouse.y)) {
-        screenToTile(mouse.x, mouse.y, tileX, tileY);
-    }
-
-    hoverValid_ = inBounds(tileX, tileY);
-    hoverX_ = tileX;
-    hoverY_ = tileY;
-
-    Character& player = characters_.front();
-    hoverBlocked_ = hoverValid_ && occupied(tileX, tileY, player.id);
-
+    hoverValid_ = false;
     hoveredTable_ = -1;
-    if (hoverValid_) {
+    hoveredCustomer_ = -1;
+    hoverBlocked_ = false;
+
+    glm::vec2 ground{0.0f};
+    glm::vec2 clickTile{0.0f};
+    bool overGround = false;
+    if (camera_.groundPoint(mouse, aspect(), ground)) {
+        const glm::vec2 tile = ground + glm::vec2{kGridCenter};
+        clickTile = tile;
+        overGround = true;
+        hoverX_ = static_cast<int>(std::floor(tile.x));
+        hoverY_ = static_cast<int>(std::floor(tile.y));
+        hoverValid_ = hoverX_ >= 0 && hoverY_ >= 0 &&
+                      hoverX_ < gridWidth_ && hoverY_ < gridHeight_;
+
         for (std::size_t i = 0; i < tables_.size(); ++i) {
-            if (static_cast<int>(tables_[i].position.x) == tileX &&
-                static_cast<int>(tables_[i].position.y) == tileY) {
+            if (glm::length(tile - tables_[i].position) < 0.75f) {
                 hoveredTable_ = static_cast<int>(i);
                 break;
             }
         }
+        hoveredCustomer_ = customerAt(tile, 0.85f);
     }
 
-    moveAxis_ = input.moveAxis();
-    sprint_ = input.sprint();
-
-    if (input.consumeClick() && hoverValid_ && !hoverBlocked_) {
-        const glm::vec2 target{static_cast<float>(tileX),
-                               static_cast<float>(tileY)};
-        if (canStandAt(target, player.id)) {
-            player.target = target;
-            player.moving = true;
-        }
+    // Always consume the click, even when the cursor is above the horizon.
+    if (input.consumeClick() && result_ == ShiftResult::Playing && overGround) {
+        handleServeClick(clickTile);
     }
 }
 
+void World::handleServeClick(const glm::vec2& tilePoint) {
+    const int index = customerAt(tilePoint, 0.9f);
+    if (index < 0) return;
+
+    const Character* customer = findCharacter(index);
+    if (customer == nullptr || customer->state != CustomerState::OrderReady) {
+        return;
+    }
+    if (staffBusy()) {
+        setToast("PELAYAN MASIH JALAN", 1.4f);
+        return;
+    }
+    startServe(*customer);
+}
+
 void World::update(float dt) {
+    if (dt <= 0.0f) return;
     elapsed_ += dt;
+    introTimer_ += dt;
+    if (toastTimer_ > 0.0f) {
+        toastTimer_ = std::max(0.0f, toastTimer_ - dt);
+    }
 
-    Character& player = characters_.front();
-    const float axisLength =
-        std::sqrt(moveAxis_.x * moveAxis_.x + moveAxis_.y * moveAxis_.y);
+    if (result_ != ShiftResult::Playing) return;
 
-    if (axisLength > 0.01f) {
-        // Convert the screen-space WASD axis into tile space:
-        // W moves up-screen, D moves right-screen, and diagonals are normalised.
-        glm::vec2 direction{moveAxis_.x + moveAxis_.y,
-                            -moveAxis_.x + moveAxis_.y};
-        const float length = glm::length(direction);
-        if (length > 0.0001f) direction /= length;
-
-        const float speed = sprint_ ? kSprintSpeed : kWalkSpeed;
-        const glm::vec2 delta = direction * speed * dt;
-        const glm::vec2 previous = player.position;
-
-        // Resolve each axis separately so the player slides along tables and
-        // walls instead of sticking to them.
-        const glm::vec2 tryX{player.position.x + delta.x, player.position.y};
-        if (canStandAt(tryX, player.id)) player.position.x = tryX.x;
-        const glm::vec2 tryY{player.position.x, player.position.y + delta.y};
-        if (canStandAt(tryY, player.id)) player.position.y = tryY.y;
-
-        const glm::vec2 moved = player.position - previous;
-        player.moving = glm::length(moved) > 0.0001f;
-        player.target = player.position;
-
-        if (moveAxis_.x > 0.01f) player.facing = 1;
-        if (moveAxis_.x < -0.01f) player.facing = -1;
+    timeLeft_ -= dt;
+    if (timeLeft_ <= 0.0f) {
+        timeLeft_ = 0.0f;
+        result_ = coins_ >= coinTarget_ ? ShiftResult::Won : ShiftResult::Lost;
+        setToast(result_ == ShiftResult::Won ? "SHIFT BERHASIL!" : "SHIFT GAGAL!",
+                 4.0f);
         return;
     }
 
-    if (!player.moving) return;
+    Character& staff = characters_.front();
 
-    const glm::vec2 delta = player.target - player.position;
+    // Staff finish a serve the moment they reach the customer.
+    if (servingCustomer_ >= 0) {
+        const Character* customer = findCharacter(servingCustomer_);
+        if (customer == nullptr || customer->state != CustomerState::OrderReady) {
+            servingCustomer_ = -1;
+            staff.target = staffHome_;
+            staff.moving = true;
+        } else if (glm::length(staff.position - servePoint_) <= kArriveRadius) {
+            finishServe();
+        }
+    }
+
+    moveCharacter(staff, kStaffSpeed, dt);
+
+    // Spawn new customers while there is room to seat them.
+    spawnTimer_ -= dt;
+    if (spawnTimer_ <= 0.0f) {
+        if (freeTable() >= 0) {
+            spawnCustomer();
+            spawnTimer_ = nextSpawnDelay();
+        } else {
+            spawnTimer_ = 0.8f;
+        }
+    }
+
+    for (std::size_t i = 0; i < characters_.size(); ++i) {
+        Character& customer = characters_[i];
+        if (customer.player) continue;
+
+        switch (customer.state) {
+        case CustomerState::WalkingIn: {
+            const Table& table = tables_[static_cast<std::size_t>(customer.seat)];
+            if (moveCharacter(customer, kCustomerSpeed, dt)) {
+                customer.state = CustomerState::Seated;
+                customer.patience = kPatience;
+                customer.cookLeft = kCookTime;
+                customer.position = tableSpot(table.position);
+                customer.target = customer.position;
+            }
+            break;
+        }
+        case CustomerState::Seated: {
+            customer.cookLeft -= dt;
+            customer.patience -= dt;
+            if (customer.patience <= 0.0f) {
+                reputation_ = std::max(0, reputation_ - 1);
+                ++lostCustomers_;
+                beginLeaving(customer, true);
+                setToast("PELANGGAN PERGI! -1 REPUTASI", 2.4f);
+                if (reputation_ <= 0) {
+                    result_ = ShiftResult::Lost;
+                    setToast("REPUTASI HABIS", 4.0f);
+                }
+            } else if (customer.cookLeft <= 0.0f) {
+                customer.cookLeft = 0.0f;
+                customer.state = CustomerState::OrderReady;
+            }
+            break;
+        }
+        case CustomerState::OrderReady: {
+            customer.patience -= dt;
+            if (customer.patience <= 0.0f) {
+                reputation_ = std::max(0, reputation_ - 1);
+                ++lostCustomers_;
+                beginLeaving(customer, true);
+                setToast("PESANAN TERLAMBAT! -1 REPUTASI", 2.4f);
+                if (reputation_ <= 0) {
+                    result_ = ShiftResult::Lost;
+                    setToast("REPUTASI HABIS", 4.0f);
+                }
+            }
+            break;
+        }
+        case CustomerState::Eating: {
+            customer.eatLeft -= dt;
+            if (customer.eatLeft <= 0.0f) {
+                beginLeaving(customer, false);
+            }
+            break;
+        }
+        case CustomerState::Leaving: {
+            moveCharacter(customer, kCustomerSpeed, dt);
+            break;
+        }
+        }
+    }
+
+    // Retire customers that reached the street.
+    characters_.erase(
+        std::remove_if(characters_.begin() + 1, characters_.end(),
+                       [](const Character& c) {
+                           return c.state == CustomerState::Leaving &&
+                                  glm::length(c.position - c.target) <= kArriveRadius;
+                       }),
+        characters_.end());
+}
+
+void World::startServe(const Character& customer) {
+    servingCustomer_ = customer.id;
+    const glm::vec2 toHome = staffHome_ - customer.position;
+    const float len = glm::length(toHome);
+    const glm::vec2 dir = len > 0.001f ? toHome / len : glm::vec2{0.0f, -1.0f};
+    servePoint_ = customer.position + dir * 0.95f;
+
+    Character& staff = characters_.front();
+    staff.target = servePoint_;
+    staff.moving = true;
+}
+
+void World::finishServe() {
+    Character* customer = findCharacter(servingCustomer_);
+    if (customer != nullptr) {
+        customer->state = CustomerState::Eating;
+        customer->eatLeft = kEatTime;
+        customer->patience = kPatience;
+        coins_ += kOrderValue;
+        ++served_;
+        setToast("PESANAN DIANTAR  +" + std::to_string(kOrderValue) + " KOIN", 2.0f);
+        if (coins_ >= coinTarget_) {
+            result_ = ShiftResult::Won;
+            setToast("TARGET TERCAPAI!", 4.0f);
+        }
+    }
+    servingCustomer_ = -1;
+
+    Character& staff = characters_.front();
+    staff.target = staffHome_;
+    staff.moving = true;
+}
+
+void World::beginLeaving(Character& customer, bool angry) {
+    if (customer.seat >= 0 &&
+        customer.seat < static_cast<int>(tables_.size())) {
+        Table& table = tables_[static_cast<std::size_t>(customer.seat)];
+        if (table.guestId == customer.id) table.guestId = -1;
+    }
+    customer.seat = -1;
+    customer.leavingAngry = angry;
+    customer.state = CustomerState::Leaving;
+    customer.target = entrance_;
+    customer.moving = true;
+}
+
+void World::spawnCustomer() {
+    const int seat = freeTable();
+    if (seat < 0) return;
+
+    Character customer;
+    customer.id = nextId_++;
+    customer.variant = 3;
+    customer.color = static_cast<int>(std::uniform_int_distribution<int>(0, 3)(rng_));
+    customer.position = entrance_;
+    customer.target = tableSpot(tables_[static_cast<std::size_t>(seat)].position);
+    customer.state = CustomerState::WalkingIn;
+    customer.seat = seat;
+    customer.moving = true;
+    customer.patience = kPatience;
+    customer.heading = -2.35f;
+    characters_.push_back(customer);
+    tables_[static_cast<std::size_t>(seat)].guestId = customer.id;
+}
+
+bool World::moveCharacter(Character& character, float speed, float dt) {
+    const glm::vec2 delta = character.target - character.position;
     const float distance = glm::length(delta);
-    constexpr float kSpeedTilesPerSecond = 3.4f;
-    const float step = kSpeedTilesPerSecond * dt;
-
-    if (distance <= step || distance < 0.0001f) {
-        player.position = player.target;
-        player.moving = false;
-        return;
+    if (distance <= kArriveRadius) {
+        character.position = character.target;
+        character.moving = false;
+        return true;
     }
 
-    const glm::vec2 next = player.position + (delta / distance) * step;
-    if (!canStandAt(next, player.id)) {
-        player.moving = false;
-        return;
-    }
+    const glm::vec2 direction = delta / distance;
+    const float step = std::min(distance, speed * dt);
+    character.position += direction * step;
+    character.moving = true;
+    character.walkPhase += step * 5.5f;
+    faceHeading(character, direction);
+    return false;
+}
 
-    player.position = next;
-    const float screenDeltaX = (delta.x - delta.y) * (kTileWidth * 0.5f);
-    if (screenDeltaX > 0.001f) player.facing = 1;
-    if (screenDeltaX < -0.001f) player.facing = -1;
+bool World::staffReturning() const {
+    if (characters_.empty()) return false;
+    const Character& staff = characters_.front();
+    return servingCustomer_ < 0 && staff.moving &&
+           glm::length(staff.target - staffHome_) <= kArriveRadius;
+}
+
+const Character* World::findCharacter(int id) const {
+    for (const Character& character : characters_) {
+        if (character.id == id) return &character;
+    }
+    return nullptr;
+}
+
+Character* World::findCharacter(int id) {
+    for (Character& character : characters_) {
+        if (character.id == id) return &character;
+    }
+    return nullptr;
+}
+
+int World::customerAt(const glm::vec2& tilePoint, float radius) const {
+    int best = -1;
+    float bestDistance = radius;
+    for (const Character& character : characters_) {
+        if (character.player) continue;
+        if (character.state != CustomerState::Seated &&
+            character.state != CustomerState::OrderReady) {
+            continue;
+        }
+        const float distance = glm::length(tilePoint - character.position);
+        if (distance <= bestDistance) {
+            bestDistance = distance;
+            best = character.id;
+        }
+    }
+    return best;
+}
+
+int World::freeTable() const {
+    for (std::size_t i = 0; i < tables_.size(); ++i) {
+        if (tables_[i].guestId < 0) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+float World::nextSpawnDelay() {
+    return std::uniform_real_distribution<float>(5.0f, 8.0f)(rng_);
+}
+
+void World::setToast(const std::string& message, float seconds) {
+    toast_ = message;
+    toastTimer_ = seconds;
 }
 
 std::vector<Renderable> World::renderables() const {
@@ -201,8 +404,6 @@ std::vector<Renderable> World::renderables() const {
                           prop.variant, static_cast<int>(i), 0.9f});
     }
 
-    // Painter's algorithm: objects lower on screen are drawn later. Layer and
-    // id keep the order stable when two objects share the same foot line.
     std::sort(result.begin(), result.end(), [](const Renderable& a, const Renderable& b) {
         const ScreenPoint aFoot = tileToScreen(a.foot.x, a.foot.y);
         const ScreenPoint bFoot = tileToScreen(b.foot.x, b.foot.y);
@@ -213,59 +414,6 @@ std::vector<Renderable> World::renderables() const {
     return result;
 }
 
-bool World::inBounds(int x, int y) const {
-    return x >= 0 && x < gridWidth_ && y >= 0 && y < gridHeight_;
-}
-
-bool World::occupied(int x, int y, int ignoreCharacterId) const {
-    const glm::vec2 tileCenter{static_cast<float>(x), static_cast<float>(y)};
-
-    for (const Table& table : tables_) {
-        if (insideRect(tileCenter, table.position, {0.62f, 0.62f})) return true;
-    }
-
-    for (const Prop& prop : props_) {
-        if (!prop.blocking) continue;
-        if (insideRect(tileCenter, prop.position, prop.halfExtents)) return true;
-    }
-
-    for (const Character& character : characters_) {
-        if (character.id == ignoreCharacterId) continue;
-        if (static_cast<int>(std::round(character.position.x)) == x &&
-            static_cast<int>(std::round(character.position.y)) == y) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool World::canStandAt(const glm::vec2& position, int ignoreCharacterId) const {
-    if (position.x < kPlayerRadius || position.y < kPlayerRadius ||
-        position.x > static_cast<float>(gridWidth_) - 1.0f - kPlayerRadius ||
-        position.y > static_cast<float>(gridHeight_) - 1.0f - kPlayerRadius) {
-        return false;
-    }
-
-    for (const Table& table : tables_) {
-        if (insideRect(position, table.position, {0.66f, 0.66f})) return false;
-    }
-
-    for (const Prop& prop : props_) {
-        if (!prop.blocking) continue;
-        if (insideRect(position, prop.position,
-                       prop.halfExtents + glm::vec2{kPlayerRadius})) {
-            return false;
-        }
-    }
-
-    for (const Character& character : characters_) {
-        if (character.id == ignoreCharacterId) continue;
-        if (glm::length(position - character.position) < kCharacterRadius) {
-            return false;
-        }
-    }
-
-    return true;
-}
+float World::patienceMax() const { return kPatience; }
 
 } // namespace warva
