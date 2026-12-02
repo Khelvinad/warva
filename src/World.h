@@ -54,6 +54,15 @@ enum class CustomerState {
     RidingOut,
 };
 
+enum class CustomerMood { Calm, Happy, Impatient };
+inline const char* customerMoodName(CustomerMood mood) {
+    switch (mood) {
+    case CustomerMood::Happy: return "SENANG";
+    case CustomerMood::Impatient: return "GELISAH";
+    default: return "TENANG";
+    }
+}
+
 inline bool sittingAtTable(CustomerState state) {
     return state == CustomerState::Ordering || state == CustomerState::Seated ||
            state == CustomerState::OrderReady || state == CustomerState::Eating ||
@@ -116,6 +125,7 @@ struct Character {
     bool pedestrian=false;int pedestrianLeg=0,pedestrianSide=1,waitingPoint=-1;
     bool car = false;
     int parkingFee = 2;
+    CustomerMood mood = CustomerMood::Calm;
 };
 
 enum class VehicleState {
@@ -246,6 +256,7 @@ public:
     bool canOpenBusiness() const{return !supplierOpen_&&!managementOpen_&&economy_.availableMenus()>0;}
     void warnNoStock(){buildMessage_="STOK HABIS - BELI BAHAN DI SUPPLIER";}
     bool saveBusiness(bool nextDay=false) const;
+    void manualSave(){ if(saveBusiness()) setToast("PROGRES TERSIMPAN",1.6f); else setToast("GAGAL SIMPAN - COBA LAGI",3.0f); }
     void checkpointNextDay(){if(!saveBusiness(true))setToast("GAGAL SIMPAN - COBA R",4.f);}
     bool hasBusinessSave() const;
     bool loadBusiness();
@@ -480,6 +491,9 @@ private:
     float timeLeft_ = 90.0f;
     int coinTarget_ = 100;
     int coins_ = 0;
+    int combo_ = 0;
+    int bestCombo_ = 0;
+    float comboTimer_ = 0.0f;
     int reputation_ = kMaxReputation;
     int served_ = 0;
     int lostCustomers_ = 0;
