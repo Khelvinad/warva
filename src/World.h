@@ -6,10 +6,12 @@
 #include "Economy.h"
 #include "Progression.h"
 #include "ParkingQueue.h"
+#include "ShiftHUD.h"
 
 #include <glm/glm.hpp>
 
 #include <random>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -37,17 +39,26 @@ enum class CustomerState {
     WaitingTable,
     RidingIn,  // motorcycle drives in from the street; rider still on it
     WalkingIn,
+    Ordering,
     Seated,
     OrderReady,
     Eating,
+    PayingBill,
     Leaving,
     Mounting,  // back at the parked bike, about to ride out
     RidingOut,
 };
 
+inline bool sittingAtTable(CustomerState state) {
+    return state == CustomerState::Ordering || state == CustomerState::Seated ||
+           state == CustomerState::OrderReady || state == CustomerState::Eating ||
+           state == CustomerState::PayingBill;
+}
+
 enum class NpcStyle { Legacy, AnakSkena, Pocong, Kuntilanak, AnakMotor, IbuDaster, IbuHijab, AnakMuda, Mahasiswa, BapakTetangga, Ojol, PekerjaKantoran };
 
 enum class Dish { NasiGoreng, MieGoreng, Sate, Kopi, KopiGulaJawa };
+inline bool isDrink(Dish dish) { return dish == Dish::Kopi || dish == Dish::KopiGulaJawa; }
 inline const char* dishName(Dish d){switch(d){case Dish::NasiGoreng:return "NASI GORENG";case Dish::MieGoreng:return "MIE GORENG";case Dish::Sate:return "SATE AYAM";case Dish::KopiGulaJawa:return "KOPI GULA JAWA";default:return "KOPI";}}
 inline int dishPrice(Dish d){switch(d){case Dish::NasiGoreng:return 20;case Dish::MieGoreng:return 16;case Dish::Sate:return 25;case Dish::KopiGulaJawa:return 14;default:return 10;}}
 inline float dishCook(Dish d){switch(d){case Dish::NasiGoreng:return 4.f;case Dish::MieGoreng:return 3.f;case Dish::Sate:return 6.f;case Dish::KopiGulaJawa:return 3.f;default:return 2.f;}}
@@ -71,6 +82,11 @@ struct Character {
     float patience = 0.0f;
     float cookLeft = 0.0f;
     float eatLeft = 0.0f;
+    float orderOrBillLeft = 0.0f;
+    int kitchenTicket = -1;
+    int mealTip = 0;
+    bool autoDelivered = false;
+    bool satisfiedWithService = false;
     float walkPhase = 0.0f;
     float heading = 0.0f; // radians, 0 = +Z
 
@@ -110,9 +126,13 @@ struct Vehicle {
     float heading = 0.0f; // radians, 0 = +Z
 };
 
+enum class Tableware { None, Cup, Plate };
+
 struct Table {
     glm::vec2 position{0.0f}; // tile coordinates
     int guestId = -1;         // character id, -1 when free
+    Tableware dirty = Tableware::None;
+    float dirtiedAt = 0.0f;
 };
 
 enum class PropKind {
@@ -253,7 +273,12 @@ public:
 
     int hoveredCustomer() const { return hoveredCustomer_; }
     int servingCustomer() const { return servingCustomer_; }
-    bool staffBusy() const { return servingCustomer_ >= 0 || staffReturning(); }
+    int cleaningTable() const { return cleaningTable_; }
+    bool wipingTable() const { return cleaningTable_ >= 0 && cleaningLeft_ < kCleanSeconds; }
+    float cleaningProgress() const { return 1.f - cleaningLeft_ / kCleanSeconds; }
+    int dirtyTables() const;
+    bool deliveryQueued(int customerId) const;
+    shift_ui::Panel shiftPanel() const { return shiftPanel_; }
 
     const std::string& toast() const { return toast_; }
     float toastTimer() const { return toastTimer_; }
@@ -277,6 +302,7 @@ public:
 private:
     static constexpr int kMaxReputation = 3;
     static constexpr int kOrderValue = 20;
+    static constexpr float kCleanSeconds = 1.05f;
 
     void handleServeClick(const glm::vec2& tilePoint);
     int customerAt(const glm::vec2& tilePoint, float radius) const;
@@ -292,9 +318,11 @@ private:
     int freeWaitingPoint() const;
     void startServe(const Character& customer);
     void finishServe();
+    void takeOrder(Character& customer);
+    void settleBill(Character& customer);
+    void updateStaff(float dt);
     void beginLeaving(Character& customer, bool angry);
     bool moveCharacter(Character& character, float speed, float dt);
-    bool staffReturning() const;
     void setToast(const std::string& message, float seconds = 2.2f);
     float nextSpawnDelay();
 
@@ -366,7 +394,11 @@ private:
     float spawnTimer_ = 1.2f;
     int hoveredCustomer_ = -1;
     int servingCustomer_ = -1;
-    glm::vec2 servePoint_{0.0f};
+    std::deque<int> deliveryQueue_;
+    int cleaningTable_ = -1;
+    float cleaningLeft_ = 0.f;
+    int nextKitchenTicket_ = 0;
+    shift_ui::Panel shiftPanel_ = shift_ui::Panel::None;
     glm::vec2 staffHome_{map::home.x,map::home.z};
     glm::vec2 entrance_{map::entrance.x,map::entrance.z};
     glm::vec2 parkingAttendant_{map::attendant.x,map::attendant.z};

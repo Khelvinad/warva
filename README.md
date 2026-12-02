@@ -1,6 +1,6 @@
 # WARVA — Warung Java
 
-WARVA adalah game manajemen waktu desktop berlatar warung makan bernuansa Jawa. Pelanggan datang dari jalan dengan motor atau mobil, parkir, lalu berjalan ke meja untuk memesan. Saat muncul **PESANAN!**, klik pelanggan dan pelayan akan mengantar makanannya. Setelah makan, pelanggan membayar Rp2.000 ke tukang parkir, naik kendaraan semula, lalu berkendara kembali ke jalan.
+WARVA adalah game manajemen waktu desktop berlatar warung makan bernuansa Jawa. Pelanggan datang, menunggu meja bersih, duduk, lalu memesan. Klik pesanan yang berstatus **SIAP** untuk mengantarkannya. Pelanggan makan atau minum lalu membayar di meja. Setelah mereka beranjak, pelayan otomatis mengangkat gelas atau piring kotor dan mengelap meja sebelum tamu berikutnya duduk.
 
 Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa game engine.
 
@@ -10,14 +10,12 @@ Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa ga
 - Warung, meja, bangku, tanaman, drum, peti, dan lampu jalan sebagai geometri low-poly prosedural.
 - **Lahan parkir 3D** di halaman yang sama: tiga jalur parkir bertanda "P", motor, mobil, kerucut, pos jaga, dan papan PARKIR.
 - **Tukang parkir** berseragam rompi oranye mengatakan **"Mas, 2 ribu Mas"** dan menerima pembayaran dari pelanggan yang selesai makan.
-- Satu shift 90 detik dengan target 100 koin.
-- Pesanan siap 3 detik setelah pelanggan duduk. Pesanan yang diantar memberi 20 koin.
-- Kesabaran pelanggan 16 detik; pelanggan yang pergi mengurangi 1 reputasi (maksimum 3).
-- Target 100 koin menutup warung. Shift gagal jika waktu atau reputasi habis. Layar hasil muncul setelah semua kendaraan pelanggan keluar.
-- HUD dan layar hasil menampilkan pendapatan parkir dalam rupiah. Target shift dihitung dari koin pesanan.
+- Dapur memasak sesuai antrean tiket dan stok. Penjualan masuk saat pelanggan membayar, dengan harga dan durasi saji sesuai menu.
+- Target penjualan mengikuti level usaha. Saat warung tutup, tamu yang sudah dilayani menyelesaikan pesanan dan pelayan membereskan meja sebelum layar hasil muncul.
+- Informasi utama ditampilkan di tepi layar. Tombol **DAPUR**, **PARKIR**, dan **SHIFT** membuka detail.
 - Menu utama, layar kredit, pengaturan (layar penuh), F11, dan jeda otomatis saat jendela kehilangan fokus.
 - Adegan pembuka dengan Pak Darno atau Emak Sri sesuai pilihan karakter. Nama yang dimasukkan saat dialog dipakai pada profil di pojok kanan atas.
-- Profil disimpan lokal. Pesanan yang diantar memberi 20 EXP, shift yang berhasil memberi bonus 50 EXP, dan setiap 100 EXP menaikkan level.
+- Profil disimpan lokal. Pesanan yang sudah dibayar memberi 20 EXP, shift yang berhasil memberi bonus 50 EXP, dan setiap 100 EXP menaikkan level.
 - Resolusi virtual 1280×720 dengan pixelation 2× agar tampilan tetap bergaya pixel art.
 
 ## Kontrol

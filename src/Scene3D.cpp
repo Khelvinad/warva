@@ -357,9 +357,7 @@ void addCharacter(Mesh& mesh, const World& world, const Character& character) {
     if (!character.player && character.npcStyle != NpcStyle::Legacy) {
         const bool floating = character.npcStyle == NpcStyle::Kuntilanak;
         const bool ghost = character.npcStyle == NpcStyle::Pocong || floating;
-        const bool seated = character.state == CustomerState::Seated ||
-                            character.state == CustomerState::OrderReady ||
-                            character.state == CustomerState::Eating;
+        const bool seated = sittingAtTable(character.state);
         const auto base = tileToWorld(character.position, 0.02f);
         const npc::Face* model = npc::anak_skena;
         std::size_t count = sizeof(npc::anak_skena)/sizeof(npc::Face);
@@ -393,10 +391,7 @@ void addCharacter(Mesh& mesh, const World& world, const Character& character) {
     const glm::vec3 base = tileToWorld(character.position, 0.02f);
     const Look look = lookFor(character.color, character.player);
     const float yaw = character.heading;
-    const bool seated = !character.player &&
-                        (character.state == CustomerState::Seated ||
-                         character.state == CustomerState::OrderReady ||
-                         character.state == CustomerState::Eating);
+    const bool seated = !character.player && sittingAtTable(character.state);
     const float swing = character.moving ? std::sin(character.walkPhase) * 0.16f
                                          : 0.0f;
 
@@ -501,8 +496,22 @@ void addTable(Mesh& mesh, const Table& table, const Character* guest) {
     box(-.23f,.975f,-.36f,.055f,.015f,.055f,{.92f,.79f,.49f});
     box(.34f,.85f,-.34f,.14f,.035f,.10f,{.26f,.47f,.38f});
     box(.34f,.89f,-.34f,.09f,.012f,.07f,{.92f,.88f,.75f});
-    if(guest && guest->state==CustomerState::Eating){
-        if(guest->dish==Dish::Kopi||guest->dish==Dish::KopiGulaJawa){
+    if (table.dirty != Tableware::None || (guest && guest->state == CustomerState::PayingBill)) {
+        const bool cup = table.dirty == Tableware::Cup || (guest && isDrink(guest->dish));
+        const glm::vec3 ceramic{.89f,.82f,.65f};
+        const glm::vec3 residue{.33f,.19f,.10f};
+        if (cup) {
+            box(0,.91f,.12f,.10f,.094f,.095f,ceramic);
+            box(0,1.007f,.12f,.076f,.009f,.071f,residue);
+            box(.109f,.916f,.12f,.028f,.045f,.055f,ceramic);
+        } else {
+            box(0,.832f,.12f,.24f,.016f,.19f,ceramic);
+            box(-.07f,.855f,.14f,.055f,.008f,.035f,residue);
+            box(.05f,.855f,.07f,.039f,.008f,.023f,{.62f,.37f,.17f});
+            box(.265f,.834f,.14f,.027f,.012f,.14f,{.68f,.68f,.63f});
+        }
+    } else if(guest && guest->state==CustomerState::Eating){
+        if(isDrink(guest->dish)){
             box(0,.89f,.10f,.075f,.075f,.075f,{.92f,.86f,.72f});
             box(0,.968f,.10f,.06f,.008f,.06f,{.25f,.12f,.07f});
             box(.085f,.89f,.10f,.018f,.04f,.035f,{.92f,.86f,.72f});
@@ -1160,6 +1169,12 @@ void Scene3D::buildDynamic(const World& world) {
         const Character* guest=nullptr;
         for(const auto& c:world.characters())if(c.id==table.guestId){guest=&c;break;}
         addTable(dynamicMesh_,table,guest);
+    }
+    if (world.wipingTable()) {
+        const auto& table = world.tables()[world.cleaningTable()];
+        const float sweep = std::sin(world.cleaningProgress() * kTau * 1.5f) * .34f;
+        const glm::vec3 cloth = tileToWorld(table.position + glm::vec2{sweep, .39f}, .84f);
+        addBox(dynamicMesh_, cloth, {.13f,.023f,.095f}, {.42f,.73f,.60f});
     }
 
     for (const Prop& prop : world.props()) {
