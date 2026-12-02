@@ -542,9 +542,32 @@ void Renderer::render(const World& world, const PlayerProfile& profile,
             }
             break;
         }
-        // Screen-space rain drawn behind labels/HUD, not on menus.
-        if(world.currentEvent()==progression::Event::Rain){
-            for(int i=0;i<65;++i){float x=std::fmod(float(i*173)+world.elapsed()*82.f,1280.f);float y=std::fmod(float(i*97)+world.elapsed()*270.f,720.f);pushLine(x,y,x-9,y+22,1.2f,{.70f,.84f,.94f,.32f});}
+        // A screen-space atmosphere pass makes the time-of-day change readable
+        // even on displays where the 3D lighting is subtle. Labels and HUD are
+        // drawn after this veil so gameplay information stays crisp.
+        const float phase = world.dayPhase();
+        const float sunset = std::clamp((phase - 0.40f) / 0.22f, 0.0f, 1.0f) *
+                             (1.0f - std::clamp((phase - 0.62f) / 0.18f, 0.0f, 1.0f));
+        const float night = std::clamp((phase - 0.66f) / 0.18f, 0.0f, 1.0f);
+        if (sunset > 0.0f)
+            pushRect(0, 0, kVirtualWidth, kVirtualHeight,
+                     {0.95f, 0.30f, 0.08f, 0.10f * sunset});
+        if (night > 0.0f)
+            pushRect(0, 0, kVirtualWidth, kVirtualHeight,
+                     {0.025f, 0.055f, 0.18f, 0.46f * night});
+        if (world.weather() == progression::Weather::Hujan)
+            pushRect(0, 0, kVirtualWidth, kVirtualHeight,
+                     {0.18f, 0.30f, 0.42f, 0.08f * world.rainIntensity()});
+        else if (world.weather() == progression::Weather::Panas)
+            pushRect(0, 0, kVirtualWidth, kVirtualHeight,
+                     {1.0f, 0.52f, 0.12f, 0.045f * world.heatIntensity()});
+        // Weather effects stay visible even while a short business event is active.
+        if(world.weather()==progression::Weather::Hujan){
+            const float alpha=0.18f+0.22f*world.rainIntensity();
+            for(int i=0;i<65;++i){float x=std::fmod(float(i*173)+world.elapsed()*82.f,1280.f);float y=std::fmod(float(i*97)+world.elapsed()*270.f,720.f);pushLine(x,y,x-9,y+22,1.2f,{.70f,.84f,.94f,alpha});}
+        } else if(world.weather()==progression::Weather::Panas){
+            const float alpha=0.05f+0.06f*world.heatIntensity();
+            for(int i=0;i<9;++i){float x=80.f+float(i)*143.f+std::sin(world.elapsed()+i)*18.f;float y=150.f+std::fmod(float(i*71)+world.elapsed()*18.f,420.f);pushLine(x,y,x+10.f,y-18.f,2.0f,{1.0f,.76f,.28f,alpha});}
         }
         drawWorldLabels(world);
         drawHud(world, profile);
@@ -1933,6 +1956,28 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
     };
 
     panel(top, panelFill);
+    const auto weather = world.weather();
+    const glm::vec4 weatherColor = weather == progression::Weather::Hujan
+        ? glm::vec4{.55f,.80f,.98f,1} : weather == progression::Weather::Panas
+        ? glm::vec4{1.0f,.72f,.28f,1} : glm::vec4{.62f,.90f,.70f,1};
+    pushText(30, 67, 1.25f, weatherColor,
+             std::string("CUACA ") + progression::weatherName(weather) +
+             "  |  " + world.dayPeriod(), false);
+    if (world.bannerTimer() > 0.0f) {
+        const std::string banner = world.banner();
+        // Keep the notification centered and let the font scale down before
+        // the panel reaches the screen edges. The old expression placed the
+        // text at `center + halfWidth`, which clipped long messages.
+        const float bannerScale = std::min(2.8f, 2.8f * 1060.0f /
+                                           std::max(1.0f, textWidth(banner, 2.8f)));
+        const float bannerWidth = std::min(1140.0f, textWidth(banner, bannerScale) + 60.0f);
+        const float bannerX = (kVirtualWidth - bannerWidth) * 0.5f;
+        const float fade = std::clamp(world.bannerTimer() / 0.7f, 0.0f, 1.0f);
+        pushPanel(bannerX, 94.0f, bannerX + bannerWidth, 138.0f,
+                  {0.05f,0.10f,0.14f,0.94f * fade}, weatherColor);
+        pushText((kVirtualWidth - textWidth(banner, bannerScale)) * 0.5f, 103.0f,
+                 bannerScale, {weatherColor.r, weatherColor.g, weatherColor.b, fade}, banner, false);
+    }
     const auto column = [&](float x, const std::string& label, const std::string& value,
                             const glm::vec4& color, float scale = 2.4f) {
         pushText(x, 22, 1.45f, muted, label, false);
@@ -2057,9 +2102,12 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
             line(532, "DILAYANI " + std::to_string(world.served()) + "  |  HILANG " +
                  std::to_string(world.lostCustomers()), muted);
             line(554, "MEJA PERLU DIBERSIHKAN " + std::to_string(world.dirtyTables()), green);
-            line(576, progression::name(event), gold);
-            line(597, progression::description(event), muted);
-            line(621, progress.autoServe ? "ASISTEN AKTIF (2 K / PESANAN)" : "LAYANAN MANUAL", muted);
+            line(576, std::string("CUACA ") + progression::weatherName(world.weather()) +
+                 "  |  " + world.dayPeriod(), gold);
+            line(597, progression::weatherDescription(world.weather()), muted);
+            line(621, event == progression::Event::None
+                 ? (progress.autoServe ? "ASISTEN AKTIF (2 K / PESANAN)" : "LAYANAN MANUAL")
+                 : std::string("EVENT: ") + progression::name(event), muted);
         }
     }
 

@@ -59,6 +59,26 @@ struct WorldMergeTest {
         w.restart();
         require(w.deliveryQueue_.empty() && w.dirtyTables()==0 && w.shiftPanel_==shift_ui::Panel::None,
                 "restart must clear shift UI and service jobs");
+
+        // Weather and the sky clock are part of the playable feedback loop.
+        require(w.weather()==progression::Weather::Panas,
+                "day two must demonstrate hot weather");
+        require(w.dayPeriodIndex()==0 && std::string(w.dayPeriod())=="PAGI",
+                "a fresh shift must begin in the morning");
+        w.elapsed_=70.0f;
+        w.update(.01f);
+        require(w.dayPeriodIndex()==3 && std::string(w.dayPeriod())=="MALAM",
+                "the shift must reach night before it ends");
+        require(w.banner().find("MALAM TELAH TIBA")!=std::string::npos,
+                "period changes must announce the new time");
+        w.restart();
+        require(w.weather()==progression::Weather::Hujan,
+                "day three must demonstrate rainy weather");
+        require(w.currentEvent()==progression::Event::Rain,
+                "rainy weather must affect the active event state");
+        require(progression::event(3,60.f)==progression::Event::Rush &&
+                progression::arrivalRate(progression::Event::Rush)>1.f,
+                "late shift rush hour must accelerate arrivals");
     }
 };
 }

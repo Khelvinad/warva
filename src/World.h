@@ -182,11 +182,23 @@ public:
     bool supplierOpen() const{return supplierOpen_||managementOpen_;}
     bool managementOpen()const{return managementOpen_;}
     const progression::State& progress()const{return progress_;}
-    progression::Event currentEvent()const{return !buildActive_&&!closing()&&result_==ShiftResult::Playing?progression::event(day_,elapsed_):progression::Event::None;}
-    float daylight()const{return buildActive_?.8f:progression::daylight(elapsed_,shiftLength_,currentEvent());}
+    progression::Weather weather()const{return weather_;}
+    float rainIntensity()const{return rain_;}
+    float heatIntensity()const{return heat_;}
+    progression::Event currentEvent()const{
+        if(buildActive_||closing()||result_!=ShiftResult::Playing)return progression::Event::None;
+        const auto special=progression::event(day_,elapsed_);
+        if(special!=progression::Event::None)return special;
+        return weather_==progression::Weather::Hujan?progression::Event::Rain:progression::Event::None;
+    }
+    float daylight()const{return buildActive_?.8f:progression::daylight(elapsed_,shiftLength_)*progression::weatherDaylight(weather_);}
     float dayPhase()const{return buildActive_?0.f:std::clamp(elapsed_/std::max(1.f,shiftLength_),0.f,1.f);}
     int clockMinutes()const{return 8*60+static_cast<int>(dayPhase()*13*60);}
-    const char* dayPeriod()const{int h=clockMinutes()/60;return h<11?"PAGI":h<15?"SIANG":h<18?"SORE":"MALAM";}
+    int dayPeriodIndex()const{int h=clockMinutes()/60;return h<11?0:h<15?1:h<18?2:3;}
+    const char* dayPeriod()const{static const char* names[]={"PAGI","SIANG","SORE","MALAM"};return names[dayPeriodIndex()];}
+    const std::string& banner()const{return banner_;}
+    float bannerTimer()const{return bannerTimer_;}
+    float bannerDuration()const{return bannerDuration_;}
     float cookSeconds(const Character& c)const{return c.cookLeft/(progress_.cookRate()*progression::eventCookRate(currentEvent()));}
     int todayTips()const{return todayTips_;}
     int cookingCount()const{int n=0;for(const auto& c:characters_)n+=!c.player&&c.state==CustomerState::Seated&&c.cookStarted;return n;}
@@ -371,6 +383,13 @@ private:
     int gridHeight_ = kGridSize;
     int playerChoice_ = 0;
     float elapsed_ = 0.0f;
+    progression::Weather weather_ = progression::Weather::Cerah;
+    float rain_ = 0.0f;
+    float heat_ = 0.0f;
+    int previousDayPeriod_ = 0;
+    std::string banner_;
+    float bannerTimer_ = 0.0f;
+    float bannerDuration_ = 0.0f;
     std::vector<Character> characters_;
     std::vector<Table> tables_;
     std::vector<Prop> props_;
@@ -388,7 +407,8 @@ private:
     ShiftResult closingResult_ = ShiftResult::Playing;
     float closingLeft_ = 0.0f;
     void beginClosing(ShiftResult result);
-    float shiftLength_ = 120.0f;
+    // The visual day/night cycle covers the same duration as the playable shift.
+    float shiftLength_ = 90.0f;
     float timeLeft_ = 90.0f;
     int coinTarget_ = 100;
     int coins_ = 0;

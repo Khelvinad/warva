@@ -12,6 +12,8 @@ Versi ini adalah purwarupa **3D** dengan C++17 dan OpenGL 3.3 langsung, tanpa ga
 - **Tukang parkir** berseragam rompi oranye mengatakan **"Mas, 2 ribu Mas"** dan menerima pembayaran dari pelanggan yang selesai makan.
 - Dapur memasak sesuai antrean tiket dan stok. Penjualan masuk saat pelanggan membayar, dengan harga dan durasi saji sesuai menu.
 - Target penjualan mengikuti level usaha. Saat warung tutup, tamu yang sudah dilayani menyelesaikan pesanan dan pelayan membereskan meja sebelum layar hasil muncul.
+- Cuaca harian berganti antara cerah, panas, dan hujan; efek visual serta laju kedatangan pelanggan ikut berubah.
+- Siklus shift bergerak dari pagi ke siang, sore, lalu malam dengan banner transisi seperti **PAGI TELAH TIBA** dan **MALAM TELAH TIBA**.
 - Informasi utama ditampilkan di tepi layar. Tombol **DAPUR**, **PARKIR**, dan **SHIFT** membuka detail.
 - Menu utama, layar kredit, pengaturan (layar penuh), F11, dan jeda otomatis saat jendela kehilangan fokus.
 - Adegan pembuka dengan Pak Darno atau Emak Sri sesuai pilihan karakter. Nama yang dimasukkan saat dialog dipakai pada profil di pojok kanan atas.

@@ -36,18 +36,42 @@ struct State {
 inline bool valid(const State& s){if(s.served<0||s.served>1000000)return false;for(int v:{s.training,s.valet,s.assistant,s.secondStove,s.autoServe})if(v<0||v>1)return false;if(s.autoServe&&!s.assistant)return false;for(int v:s.loyalty)if(v<0||v>1000)return false;return true;}
 inline bool read(std::istream& f,State& out){State s;if(!(f>>s.served>>s.training>>s.valet>>s.assistant>>s.secondStove>>s.autoServe))return false;for(int& n:s.loyalty)if(!(f>>n))return false;if(!valid(s))return false;out=s;return true;}
 inline void write(std::ostream& f,const State& s){f<<s.served<<' '<<s.training<<' '<<s.valet<<' '<<s.assistant<<' '<<s.secondStove<<' '<<s.autoServe;for(int n:s.loyalty)f<<' '<<n;f<<'\n';}
-enum class Event{None,Rain,Viral,Gas,Haunted};
-inline Event event(int day,float elapsed){if(elapsed<20.f||elapsed>=50.f)return Event::None;if(day%7==5)return Event::Haunted;return static_cast<Event>(1+hash(static_cast<unsigned>(day)*239u)%3);}
-inline const char* name(Event e){switch(e){case Event::Rain:return "HUJAN";case Event::Viral:return "WARUNG VIRAL";case Event::Gas:return "GAS LEMAH";case Event::Haunted:return "MALAM JUMAT";default:return "NORMAL";}}
-inline const char* description(Event e){switch(e){case Event::Rain:return "Kunjungan melambat; kopi diminati";case Event::Viral:return "Kunjungan lebih sering";case Event::Gas:return "Kompor 50% lebih lambat";case Event::Haunted:return "Pelanggan gaib lebih sering";default:return "Operasional normal";}}
-inline float arrivalRate(Event e){return e==Event::Rain?.65f:e==Event::Viral?1.55f:1.f;}
+enum class Event{None,Rain,Viral,Gas,Haunted,Rush};
+
+// Weather is a whole-shift mood, separate from the short business events.
+// It is picked deterministically from the day so a rainy shift stays rainy
+// from opening to closing instead of flickering on and off.
+enum class Weather{Cerah,Panas,Hujan};
+inline Weather weather(int day){
+    if(day<=1)return Weather::Cerah;
+    // Make the first two weather variants appear early so the tutorial run
+    // teaches that weather is a real gameplay modifier, not just decoration.
+    if(day==2)return Weather::Panas;
+    if(day==3)return Weather::Hujan;
+    const unsigned roll=hash(static_cast<unsigned>(day)*2654435761u+0x9e3779b9u)%100u;
+    return roll<38u?Weather::Cerah:roll<68u?Weather::Panas:Weather::Hujan;
+}
+inline const char* weatherName(Weather w){switch(w){case Weather::Panas:return "PANAS";case Weather::Hujan:return "HUJAN";default:return "CERAH";}}
+inline const char* weatherDescription(Weather w){switch(w){case Weather::Panas:return "Udara terik; pelanggan cepat datang";case Weather::Hujan:return "Hujan turun; kunjungan melambat, kopi diminati";default:return "Langit cerah; operasional santai";}}
+inline float weatherArrival(Weather w){return w==Weather::Hujan?.62f:w==Weather::Panas?1.06f:1.f;}
+inline float weatherDaylight(Weather w){return w==Weather::Hujan?.70f:w==Weather::Panas?1.04f:1.f;}
+
+inline Event event(int day,float elapsed){
+    if(elapsed>=55.f&&elapsed<85.f)return Event::Rush;
+    if(elapsed<20.f||elapsed>=50.f)return Event::None;
+    if(day%7==5)return Event::Haunted;
+    return hash(static_cast<unsigned>(day)*239u)%2u?Event::Viral:Event::Gas;
+}
+inline const char* name(Event e){switch(e){case Event::Rain:return "HUJAN";case Event::Viral:return "WARUNG VIRAL";case Event::Gas:return "GAS LEMAH";case Event::Haunted:return "MALAM JUMAT";case Event::Rush:return "JAM RAMAI";default:return "NORMAL";}}
+inline const char* description(Event e){switch(e){case Event::Rain:return "Kunjungan melambat; kopi diminati";case Event::Viral:return "Kunjungan lebih sering";case Event::Gas:return "Kompor 50% lebih lambat";case Event::Haunted:return "Pelanggan gaib lebih sering";case Event::Rush:return "Pelanggan datang cepat; layani pesanan siap dulu";default:return "Operasional normal";}}
+inline float arrivalRate(Event e){return e==Event::Viral?1.55f:e==Event::Rush?1.38f:1.f;}
 inline float eventCookRate(Event e){return e==Event::Gas?.5f:1.f;}
-inline float daylight(float elapsed,float length,Event e){
+inline float daylight(float elapsed,float length){
     const float t=std::clamp(elapsed/std::max(1.f,length),0.f,1.f);
     const float keys[]={0.f,3.f/13.f,7.f/13.f,10.f/13.f,1.f};
     const float values[]={.78f,1.f,.94f,.23f,.16f};
     float d=values[4];for(int i=0;i<4;++i)if(t<=keys[i+1]){float a=(t-keys[i])/(keys[i+1]-keys[i]);a=a*a*(3.f-2.f*a);d=values[i]+(values[i+1]-values[i])*a;break;}
-    return d*(e==Event::Rain?.78f:1.f);
+    return d;
 }
 inline int tip(const Trait& t,float patience,bool regular,unsigned seed){if(patience<t.patience*.40f)return 0;return hash(seed)%100u<static_cast<unsigned>(t.tipChance+(regular?15:0))? (t.tipChance>=40?4:2):0;}
 }

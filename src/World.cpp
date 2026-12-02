@@ -36,6 +36,13 @@ World::World() { restart(); }
 
 void World::restart() {
     buildActive_=false; supplierOpen_=false; managementOpen_=false;autoService_=false;takingOrder_=returningOrder_=false;todayTips_=0; ++day_; ++layoutRevision_; elapsed_=0; introTimer_=0;
+    weather_=progression::weather(day_);
+    rain_=weather_==progression::Weather::Hujan?1.0f:0.0f;
+    heat_=weather_==progression::Weather::Panas?1.0f:0.0f;
+    previousDayPeriod_=0;
+    banner_=std::string("PAGI TELAH TIBA  -  CUACA ") + progression::weatherName(weather_);
+    bannerDuration_=4.0f;
+    bannerTimer_=bannerDuration_;
     if(economy_.today.day!=0&&economy_.today.day!=day_)economy_=economy_.checkpoint(true);
     economy_.startDay(day_);economy_.specialUnlocked=progress_.special();coinTarget_=progress_.target();
     characters_.clear(); tables_.clear(); props_.clear(); vehicles_.clear();
@@ -317,6 +324,18 @@ void World::update(float dt) {
     if (dt <= 0.0f) return;
     elapsed_ += dt;
     introTimer_ += dt;
+    if (bannerTimer_ > 0.0f) bannerTimer_ = std::max(0.0f, bannerTimer_ - dt);
+    const int period = dayPeriodIndex();
+    if (period != previousDayPeriod_) {
+        static constexpr const char* periodNames[] = {"PAGI", "SIANG", "SORE", "MALAM"};
+        banner_ = std::string(periodNames[period]) + " TELAH TIBA";
+        bannerDuration_ = 3.5f;
+        bannerTimer_ = bannerDuration_;
+        previousDayPeriod_ = period;
+    }
+    const float weatherPulse = 0.5f + 0.5f * std::sin(elapsed_ * 2.2f);
+    rain_ = weather_ == progression::Weather::Hujan ? 0.78f + 0.18f * weatherPulse : 0.0f;
+    heat_ = weather_ == progression::Weather::Panas ? 0.72f + 0.20f * weatherPulse : 0.0f;
     if (toastTimer_ > 0.0f) {
         toastTimer_ = std::max(0.0f, toastTimer_ - dt);
     }
@@ -347,7 +366,8 @@ void World::update(float dt) {
     updateValet(dt);
     // Valet tickets represent vehicles already handed over; their owners are dining.
     // Spawn new customers while there is room to seat them.
-    spawnTimer_ -= dt*progression::arrivalRate(currentEvent());
+    spawnTimer_ -= dt * progression::arrivalRate(currentEvent()) *
+                   progression::weatherArrival(weather_);
     if (!closing() && spawnTimer_ <= 0.0f) {
         if(economy_.availableMenus()==0){
             spawnTimer_=4.f;setToast("STOK HABIS - TUNGGU SHIFT BERAKHIR",2.f);
