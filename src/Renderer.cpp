@@ -1758,6 +1758,18 @@ void Renderer::drawCrate(const glm::vec2& foot, int variant) {
     }
 }
 
+void Renderer::drawFoodIcon(Dish dish, float x, float y, float pixel) {
+    const int index=std::clamp(static_cast<int>(dish),0,4);
+    for (int row=0; row<food_icons::size; ++row)
+        for (int col=0; col<food_icons::size; ++col) {
+            const char value=food_icons::pixels[index][row][col];
+            if (value=='.') continue;
+            const auto rgb=food_icons::color(value);
+            pushRect(x+col*pixel,y+row*pixel,x+(col+1)*pixel,y+(row+1)*pixel,
+                     {rgb.r,rgb.g,rgb.b,1});
+        }
+}
+
 void Renderer::drawWorldLabels(const World& world) {
     const Camera& camera = world.camera();
     const float aspect = world.aspect();
@@ -1852,21 +1864,22 @@ void Renderer::drawWorldLabels(const World& world) {
             const bool queued = world.deliveryQueued(c.id);
             const std::string text = std::string(c.id == world.servingCustomer() ? "DIANTAR: " :
                                                    queued ? "ANTRE ANTAR: " : "SIAP: ") + dishName(c.dish);
-            const float width = textWidth(text, 2.0f) + 26.0f;
+            const float width = textWidth(text, 2.0f) + 70.0f;
             const float x = std::clamp(head.x - width * 0.5f, 8.0f,
                                        kVirtualWidth - width - 8.0f);
-            const float y = head.y - 46.0f;
+            const float y = head.y - 64.0f;
 
-            pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 37.0f,
+            pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 55.0f,
                      {0.08f, 0.05f, 0.02f, 0.9f});
-            pushPanel(x, y, x + width, y + 34.0f,
+            pushPanel(x, y, x + width, y + 52.0f,
                       queued ? glm::vec4{.12f,.27f,.21f,.97f}
                              : glm::vec4{0.30f + 0.14f * pulse, 0.17f, 0.06f, 0.97f},
                       hovered ? cream : gold);
-            pushText(x + 13.0f, y + 9.0f, 2.0f, gold, text);
+            drawFoodIcon(c.dish,x+7,y+7,1.5f);
+            pushText(x + 54.0f, y + 18.0f, 2.0f, gold, text);
             // Speech tail pointing at the customer.
-            pushDiamond(head.x, y + 39.0f, 7.0f, 5.0f, gold);
-            pushDiamond(head.x, y + 38.0f, 4.0f, 3.0f, {0.24f, 0.14f, 0.05f, 1.0f});
+            pushDiamond(head.x, y + 57.0f, 7.0f, 5.0f, gold);
+            pushDiamond(head.x, y + 56.0f, 4.0f, 3.0f, {0.24f, 0.14f, 0.05f, 1.0f});
         } else {
             std::string label;
             float progress=0.f;
@@ -1878,11 +1891,13 @@ void Renderer::drawWorldLabels(const World& world) {
             else if(c.state==CustomerState::PayingBill)label="BAYAR PESANAN";
             else if(c.state==CustomerState::WaitingTable)label="TUNGGU MEJA";
             else label="TUNGGU PARKIR";
-            const float width=textWidth(label,1.45f)+18.f;
-            const float x=std::clamp(head.x-width*.5f,8.f,kVirtualWidth-width-8.f),y=head.y-38.f;
-            pushRect(x,y,x+width,y+21,labelFill);
-            pushText(x+9,y+4,1.45f,cream,label,false);
-            if(c.state==CustomerState::Seated && c.cookStarted){pushRect(x+5,y+18,x+width-5,y+20,{.21f,.22f,.20f,1.f});pushRect(x+5,y+18,x+5+(width-10)*progress,y+20,{.42f,.83f,.54f,1.f});}
+            const bool showFood=seated;
+            const float width=textWidth(label,1.45f)+(showFood?48.f:18.f);
+            const float x=std::clamp(head.x-width*.5f,8.f,kVirtualWidth-width-8.f),y=head.y-46.f;
+            pushRect(x,y,x+width,y+34,labelFill);
+            if (showFood) drawFoodIcon(c.dish,x+5,y+3,1.f);
+            pushText(x+(showFood?36.f:9.f),y+10,1.45f,cream,label,false);
+            if(c.state==CustomerState::Seated && c.cookStarted){pushRect(x+5,y+31,x+width-5,y+33,{.21f,.22f,.20f,1.f});pushRect(x+5,y+31,x+5+(width-10)*progress,y+33,{.42f,.83f,.54f,1.f});}
         }
     }
     for (int i = 0; i < static_cast<int>(world.tables().size()); ++i) {

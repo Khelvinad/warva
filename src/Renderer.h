@@ -31,6 +31,7 @@ public:
                 bool fullscreen, bool animated, bool canContinue);
 
 private:
+    void drawFoodIcon(Dish dish, float x, float y, float pixel);
     struct Vertex {
         glm::vec2 position;
         glm::vec2 uv;
