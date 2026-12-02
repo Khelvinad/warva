@@ -302,6 +302,7 @@ public:
     std::vector<Renderable> renderables() const;
 
 private:
+    friend struct WorldMergeTest;
     static constexpr int kMaxReputation = 3;
     static constexpr int kOrderValue = 20;
     static constexpr float kCleanSeconds = 1.05f;

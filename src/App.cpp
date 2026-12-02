@@ -100,6 +100,7 @@ int App::run() {
     const char* capturePath=std::getenv("WARVA_PREVIEW_CAPTURE");
     if (capturePath && *capturePath) {
         page_ = Page::CharacterSelect;
+        if (std::getenv("WARVA_CAPTURE_SHIFT")) page_ = Page::Shift;
         animatedBackground_ = false;
     }
     double lastTime = glfwGetTime();
