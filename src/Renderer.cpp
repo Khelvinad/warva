@@ -605,12 +605,18 @@ void Renderer::drawBuild(const World& world){
             auto label=p.owned(i)?std::string("DIMILIKI"):p.level()<progression::State::requirements[i]?"BUTUH LV "+std::to_string(progression::State::requirements[i]):"BELI "+std::to_string(progression::State::prices[i])+" K";
             pushText(825,y+18,2.1f,available?cream:muted,label,false);
         }
+        pushText(160,474,1.8f,gold,"KARYAWAN",false);
+        for(int role=0;role<3;++role){
+            const float y=480.f+role*40.f;
+            pushText(160,y+8,1.7f,cream,progression::State::staffNames[role],false);
+            pushText(160,y+27,1.35f,muted,progression::State::staffDesc[role],false);
+            const bool available=!p.staffOwned(role)&&world.wallet()>=progression::State::staffPrices[role];
+            pushPanel(805,y,1100,y+38,available?green:disabled,edge);
+            const std::string label=p.staffOwned(role)?"DIMILIKI":"HIRE "+std::to_string(progression::State::staffPrices[role])+" K";
+            pushText(825,y+10,1.7f,available?cream:muted,label,false);
+        }
         int regular=0;for(int i=1;i<12;++i)regular+=p.regular(i);
-        pushText(160,520,1.9f,muted,"TIPE PELANGGAN LOYAL "+std::to_string(regular)+"/11",false);
-        pushText(160,553,1.5f,muted,"LV4: TIP +1  |  LV5: LOYAL +10D",false);
-        pushText(160,578,1.5f,muted,"TARGET HARI INI "+std::to_string(world.coinTarget())+" K",false);
-        pushPanel(760,530,1100,574,p.assistant?green:disabled,edge);
-        pushText(776,542,1.9f,cream,p.autoServe?"AUTO: AKTIF":"AUTO: NONAKTIF",false);
+        pushText(160,620,1.35f,muted,"LOYAL "+std::to_string(regular)+"/11  |  TARGET "+std::to_string(world.coinTarget())+" K",false);
         pushText(160,630,1.9f,gold,world.buildMessage(),false);
         pushPanel(930,604,1100,650,green,edge);pushText(954,616,2.3f,cream,"KEMBALI",false);return;
     }

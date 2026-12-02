@@ -195,6 +195,14 @@ void World::managementClick(float x,float y){
     using namespace build_ui;
     if(!buildActive_||!managementOpen_)return;
     if(inside(x,y,930,604,1100,650)){closeSupplier();return;}
+    for(int role=0;role<3;++role){
+        const float row=480.f+role*40.f;
+        if(!inside(x,y,805,row,1100,row+38))continue;
+        auto before=progress_;int cash=wallet_;
+        if(!progress_.hire(role,wallet_)){buildMessage_="PEKERJA SUDAH DIMILIKI / SALDO KURANG";return;}
+        if(!saveBusiness()){progress_=before;wallet_=cash;buildMessage_="GAGAL SIMPAN - HIRE DIBATALKAN";return;}
+        buildMessage_=std::string("PEKERJA BERGABUNG: ")+progression::State::staffNames[role];return;
+    }
     if(inside(x,y,760,530,1100,574)){
         if(!progress_.assistant){buildMessage_="ASISTEN BELUM DIMILIKI";return;}
         auto before=progress_;progress_.autoServe=!progress_.autoServe;
@@ -657,7 +665,7 @@ void World::updateStaff(float dt) {
         Table& table = tables_[cleaningTable_];
         if (moveCharacter(staff, kStaffSpeed, dt)) {
             faceHeading(staff, table.position - staff.position);
-            cleaningLeft_ = std::max(0.f, cleaningLeft_ - dt);
+            cleaningLeft_ = std::max(0.f, cleaningLeft_ - dt * (progress_.cleanerStaff ? 1.8f : 1.0f));
             if (cleaningLeft_ == 0.f) {
                 table.dirty = Tableware::None;
                 cleaningTable_ = -1;

@@ -15,12 +15,13 @@ inline const Trait& trait(int style){return traits[std::clamp(style,0,11)];}
 inline unsigned hash(unsigned n){n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;return n^(n>>16);}
 struct State {
  int served=0; int training=0,valet=0,assistant=0,secondStove=0,autoServe=0;
+ int cookStaff=0,serviceStaff=0,cleanerStaff=0;
  std::array<int,12> loyalty{};
  int level()const{return 1+(served>=8)+(served>=20)+(served>=40)+(served>=70);}
  bool special()const{return level()>=2;}
  int target()const{return 60+15*(level()-1);}
  float regularBonus()const{return level()>=5?10.f:5.f;}
- int stoves()const{return 1+secondStove;}
+ int stoves()const{return 1+secondStove+cookStaff;}
  float cookRate()const{return training?1.25f:1.f;}
  float valetRate()const{return valet?1.25f:1.f;}
  bool regular(int style)const{return loyalty[std::clamp(style,0,11)]>=3;}
@@ -32,10 +33,20 @@ struct State {
  inline static constexpr std::array<int,4> requirements{1,1,2,3};
  inline static constexpr std::array<const char*,4> names{"PELATIHAN KOKI","PELATIHAN PARKIR","ASISTEN LAYANAN","KOMPOR KEDUA"};
  inline static constexpr std::array<const char*,4> desc{"Masak 25% lebih cepat","Gerak valet 25% lebih cepat","Auto catat dan antar; 2 K / pesanan","Dua pesanan dimasak bersamaan"};
+ inline static constexpr std::array<int,3> staffPrices{120,140,90};
+ inline static constexpr std::array<const char*,3> staffNames{"KOKI TAMBAHAN","KASIR / PELAYAN","PETUGAS BERSIH"};
+ inline static constexpr std::array<const char*,3> staffDesc{"Tambah 1 pesanan masak bersamaan","Bantu antar pesanan siap otomatis","Bersihkan meja 80% lebih cepat"};
+ bool staffOwned(int role)const{if(role==0)return cookStaff!=0;if(role==1)return serviceStaff!=0;return cleanerStaff!=0;}
+ bool hire(int role,int& cash){
+     if(role<0||role>=3||staffOwned(role)||cash<staffPrices[role])return false;
+     cash-=staffPrices[role];
+     if(role==0) cookStaff=1; else if(role==1){serviceStaff=1;autoServe=1;} else cleanerStaff=1;
+     return true;
+ }
 };
-inline bool valid(const State& s){if(s.served<0||s.served>1000000)return false;for(int v:{s.training,s.valet,s.assistant,s.secondStove,s.autoServe})if(v<0||v>1)return false;if(s.autoServe&&!s.assistant)return false;for(int v:s.loyalty)if(v<0||v>1000)return false;return true;}
-inline bool read(std::istream& f,State& out){State s;if(!(f>>s.served>>s.training>>s.valet>>s.assistant>>s.secondStove>>s.autoServe))return false;for(int& n:s.loyalty)if(!(f>>n))return false;if(!valid(s))return false;out=s;return true;}
-inline void write(std::ostream& f,const State& s){f<<s.served<<' '<<s.training<<' '<<s.valet<<' '<<s.assistant<<' '<<s.secondStove<<' '<<s.autoServe;for(int n:s.loyalty)f<<' '<<n;f<<'\n';}
+inline bool valid(const State& s){if(s.served<0||s.served>1000000)return false;for(int v:{s.training,s.valet,s.assistant,s.secondStove,s.autoServe,s.cookStaff,s.serviceStaff,s.cleanerStaff})if(v<0||v>1)return false;if(s.autoServe&&!s.assistant&&!s.serviceStaff)return false;for(int v:s.loyalty)if(v<0||v>1000)return false;return true;}
+inline bool read(std::istream& f,State& out){State s;if(!(f>>s.served>>s.training>>s.valet>>s.assistant>>s.secondStove>>s.autoServe))return false;for(int& n:s.loyalty)if(!(f>>n))return false;int cook=0,service=0,cleaner=0;if(f>>cook>>service>>cleaner){s.cookStaff=cook;s.serviceStaff=service;s.cleanerStaff=cleaner;}else f.clear();if(!valid(s))return false;out=s;return true;}
+inline void write(std::ostream& f,const State& s){f<<s.served<<' '<<s.training<<' '<<s.valet<<' '<<s.assistant<<' '<<s.secondStove<<' '<<s.autoServe;for(int n:s.loyalty)f<<' '<<n;f<<' '<<s.cookStaff<<' '<<s.serviceStaff<<' '<<s.cleanerStaff<<'\n';}
 enum class Event{None,Rain,Viral,Gas,Haunted,Rush};
 
 // Weather is a whole-shift mood, separate from the short business events.
