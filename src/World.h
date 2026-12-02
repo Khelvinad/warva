@@ -278,6 +278,8 @@ public:
     float cleaningProgress() const { return 1.f - cleaningLeft_ / kCleanSeconds; }
     int dirtyTables() const;
     bool deliveryQueued(int customerId) const;
+    bool staffReturning() const;
+    bool staffBusy() const { return servingCustomer_ >= 0 || (!characters_.empty() && characters_.front().moving); }
     shift_ui::Panel shiftPanel() const { return shiftPanel_; }
 
     const std::string& toast() const { return toast_; }
@@ -337,6 +339,7 @@ private:
     progression::State progress_{};
     bool managementOpen_=false,autoService_=false;
     bool takingOrder_=false,returningOrder_=false;
+    glm::vec2 servePoint_{};
     int todayTips_=0;
     void managementClick(float x,float y);
     int parkingDialogFee_=2;
