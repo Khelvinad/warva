@@ -87,7 +87,8 @@ struct Character {
     int slot = -1;
     int driveStage = 0;
     int queueIndex=-1;
-    bool cookStarted=false;
+    bool cookStarted=false,orderTaken=false,queuedVehicle=false;
+    bool pedestrian=false;int pedestrianLeg=0,pedestrianSide=1,waitingPoint=-1;
     bool car = false;
     int parkingFee = 2;
 };
@@ -100,6 +101,7 @@ enum class VehicleState {
 
 struct Vehicle {
     int id = 0;
+    int queueIndex=-1;
     int slot = -1;
     bool car = false;
     glm::vec2 position{0.0f}; // tile coordinates
@@ -161,7 +163,11 @@ public:
     bool managementOpen()const{return managementOpen_;}
     const progression::State& progress()const{return progress_;}
     progression::Event currentEvent()const{return !buildActive_&&!closing()&&result_==ShiftResult::Playing?progression::event(day_,elapsed_):progression::Event::None;}
-    float daylight()const{return buildActive_?1.f:progression::daylight(elapsed_,shiftLength_,currentEvent());}
+    float daylight()const{return buildActive_?.8f:progression::daylight(elapsed_,shiftLength_,currentEvent());}
+    float dayPhase()const{return buildActive_?0.f:std::clamp(elapsed_/std::max(1.f,shiftLength_),0.f,1.f);}
+    int clockMinutes()const{return 8*60+static_cast<int>(dayPhase()*13*60);}
+    const char* dayPeriod()const{int h=clockMinutes()/60;return h<11?"PAGI":h<15?"SIANG":h<18?"SORE":"MALAM";}
+    float cookSeconds(const Character& c)const{return c.cookLeft/(progress_.cookRate()*progression::eventCookRate(currentEvent()));}
     int todayTips()const{return todayTips_;}
     int cookingCount()const{int n=0;for(const auto& c:characters_)n+=!c.player&&c.state==CustomerState::Seated&&c.cookStarted;return n;}
     bool isRegular(const Character& c)const{return progress_.regular(static_cast<int>(c.npcStyle));}
@@ -186,7 +192,7 @@ public:
     bool expand(bool parking);
     int day() const { return day_; }
     int wallet() const { return wallet_; }
-    int parkingUsed() const { return static_cast<int>(vehicles_.size()); }
+    int parkingUsed() const { int n=0;for(const auto& v:vehicles_)n+=v.slot>=0;return n; }
     int parkingCapacity() const { return layout_.slotCount(); }
     int parkingLost() const { return parkingLost_; }
     bool parkingFull() const { return parkingUsed() >= parkingCapacity(); }
@@ -228,7 +234,7 @@ public:
     bool closing() const { return closingResult_ != ShiftResult::Playing && result_ == ShiftResult::Playing; }
     int parkingIncome() const { return economy_.today.parking * 1000; }
     int parkingRate(bool car)const{return car?economy_.carRate:economy_.motorRate;}
-    int parkingCars()const{int n=0;for(const auto& v:vehicles_)n+=v.car;return n;}
+    int parkingCars()const{int n=0;for(const auto& v:vehicles_)n+=v.car&&v.slot>=0;return n;}
     int parkingMotors()const{return parkingUsed()-parkingCars();}
     int motorCapacity()const{return layout_.moreParking?3:2;}
     int parkingDialogFee()const{return parkingDialogFee_;}
@@ -261,7 +267,7 @@ public:
     const char* parkingWorkerStatus()const{return valetPhase_==1?"AMBIL KENDARAAN":valetPhase_==2?"MEMARKIR":valetPhase_==3?"KEMBALI KE POS":parkingClerk_>=0?"LAYANI BAYAR":"SIAGA";}
     int queuedSpot(int i)const{auto* c=parkingQueue_.at(static_cast<std::size_t>(i));return c?c->queueIndex:i;}
     const Character* cookingOrder()const{return cookingId_>=0?findCharacter(cookingId_):nullptr;}
-    int kitchenWaiting()const{int n=0;for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::Seated&&!c.cookStarted)++n;return n;}
+    int kitchenWaiting()const{int n=0;for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::Seated&&c.orderTaken&&!c.cookStarted)++n;return n;}
     float parkingDialogTimer() const { return parkingDialogTimer_; }
 
     // Returns drawables sorted by foot screen Y, then layer, then id. Kept for
@@ -279,6 +285,11 @@ private:
     Vehicle* findVehicle(int id);
     int freeTable() const;
     void spawnCustomer();
+    float pedestrianEdge(int side) const;
+    void startPedestrian(Character& c);
+    void updatePedestrian(Character& c,float dt);
+    glm::vec2 waitingPoint(int i) const;
+    int freeWaitingPoint() const;
     void startServe(const Character& customer);
     void finishServe();
     void beginLeaving(Character& customer, bool angry);
@@ -297,6 +308,7 @@ private:
     economy::State economy_;
     progression::State progress_{};
     bool managementOpen_=false,autoService_=false;
+    bool takingOrder_=false,returningOrder_=false;
     int todayTips_=0;
     void managementClick(float x,float y);
     int parkingDialogFee_=2;

@@ -794,6 +794,7 @@ in vec2 vNpcUV;
 uniform vec3 uEye;
 uniform sampler2D uNpcAtlas;
 uniform float uDaylight;
+uniform float uDayPhase;
 
 out vec4 FragColor;
 
@@ -807,7 +808,9 @@ void main() {
         vec3 texel = texture(uNpcAtlas, vNpcUV).rgb;
         float diffuse = max(dot(n, normalize(vec3(-0.35,0.65,0.68))),0.0);
         float light = 0.78 + 0.22*floor(clamp(diffuse,0.0,1.0)*3.0+0.0001)/3.0;
-        FragColor = vec4(texel * light * mix(vec3(.68,.76,.99),vec3(1.0),uDaylight), 1.0);
+        vec3 tint=mix(vec3(.38,.53,.90),vec3(1.0),uDaylight);
+        tint=mix(tint,vec3(1.0,.73,.48),.24*max(0.0,1.0-abs(uDayPhase-.65)*5.0));
+        FragColor=vec4(texel*light*tint,1.0);
         return;
     }
     vec3 toEye = normalize(uEye - vWorld);
@@ -839,7 +842,13 @@ void main() {
     float rim = pow(1.0 - max(dot(n, toEye), 0.0), 3.0);
     lit += vec3(0.95, 0.72, 0.45) * rim * 0.10;
 
-    vec3 shaded = mix(lit * mix(vec3(.48,.58,.88),vec3(1.0),uDaylight), vColor * 1.8 + 0.10, clamp(vEmissive, 0.0, 1.0));
+    vec3 tint=mix(vec3(.15,.23,.48),vec3(1.0),uDaylight);
+    float sunset=max(0.0,1.0-abs(uDayPhase-.65)*5.0);
+    tint=mix(tint,vec3(1.0,.58,.29),sunset*.42);
+    float diningLight=1.0/(1.0+.24*dot(vec3(-.05,2.65,4.02)-vWorld,vec3(-.05,2.65,4.02)-vWorld));
+    float parkingLight=1.0/(1.0+.25*dot(vec3(4.0,2.4,3.9)-vWorld,vec3(4.0,2.4,3.9)-vWorld));
+    vec3 warm=vec3(1.0,.63,.28)*vColor*(1.0-uDaylight)*(falloff*2.4+diningLight*.75+parkingLight*.65);
+    vec3 shaded=mix(lit*tint+warm,vColor*1.8+.10,clamp(vEmissive,0.0,1.0));
     float fog = smoothstep(25.0, 54.0, length(uEye - vWorld));
     vec3 color = mix(shaded, vec3(0.17, 0.15, 0.24), fog * 0.55);
     FragColor = vec4(color, vAlpha);
@@ -861,6 +870,7 @@ void main() {
 in vec2 vUV;
 out vec4 FragColor;
 uniform float uDaylight;
+uniform float uDayPhase;
 
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -881,7 +891,14 @@ void main() {
     float star = step(0.9955, hash(cell)) * smoothstep(0.40, 0.92, t);
     color += vec3(0.92, 0.88, 0.74) * star;
 
-    color=mix(color*.65, mix(vec3(.79,.63,.45),vec3(.29,.47,.69),t),clamp((uDaylight-.52)/.48,0.0,1.0));
+    vec3 morning=mix(vec3(.98,.76,.47),vec3(.32,.62,.88),t);
+    vec3 noon=mix(vec3(.74,.88,1.0),vec3(.18,.48,.86),t);
+    vec3 evening=mix(vec3(.99,.36,.13),vec3(.25,.20,.48),t);
+    vec3 night=mix(vec3(.09,.13,.25),vec3(.015,.025,.085),t)+vec3(.85,.86,1.0)*star;
+    color=mix(morning,noon,smoothstep(0.0,.24,uDayPhase));
+    color=mix(color,evening,smoothstep(.49,.68,uDayPhase));
+    color=mix(color,night,smoothstep(.68,.81,uDayPhase));
+    if(uDaylight<.8&&uDayPhase<.65)color*=.88;
     FragColor = vec4(color, 1.0);
 }
 )GLSL";
@@ -1017,8 +1034,13 @@ void Scene3D::buildEnvironment(const World& world) {
     rect({roadLeft,24,roadRight,24.55f},.008f,.025f,shoulder);
     // Continuous center dashes and solid outer edge on the far shoulder.
     for(float x=roadLeft+1.1f;x<roadRight-.57f;x+=2.2f)
-        box(x,.045f,22.f,.57f,.005f,.035f,{.89f,.80f,.54f},-1.f);
+        if(std::abs(x-map::entrance.x)>1.25f)box(x,.045f,22.f,.57f,.005f,.035f,{.89f,.80f,.54f},-1.f);
     box((roadLeft+roadRight)*.5f,.045f,23.78f,(roadRight-roadLeft)*.5f,.005f,.027f,{.72f,.73f,.66f});
+    // Pedestrian sidewalk beyond the plot and crossing at the entrance.
+    rect({roadLeft,24.55f,roadRight,25.75f},.008f,.023f,{.47f,.49f,.43f});
+    for(float x=roadLeft+.5f;x<roadRight-.5f;x+=1.f)box(x,.034f,25.15f,.012f,.002f,.58f,{.32f,.35f,.32f});
+    for(float z=20.25f;z<23.9f;z+=.62f)box(map::entrance.x,.047f,z,.65f,.003f,.16f,{.85f,.84f,.72f});
+    for(int i=0;i<3;++i){float x=10.4f+1.15f*i,z=18.15f;for(float d:{-.43f,.43f}){box(x+d,.05f,z,.025f,.003f,.43f,{.83f,.72f,.44f});box(x,.05f,z+d,.43f,.003f,.025f,{.83f,.72f,.44f});}}
     // Two surface materials: small checker-edged terrazzo, staggered courtyard pavers.
     auto paving=[&](map::Rect r,bool indoor){
         rect(r,.003f,.012f,indoor?glm::vec3{.54f,.43f,.30f}:glm::vec3{.36f,.35f,.31f});
@@ -1293,6 +1315,7 @@ void Scene3D::render(const World& world, float aspect) {
     glDepthMask(GL_FALSE);
     skyShader_.use();
     glUniform1f(skyShader_.uniformLocation("uDaylight"),world.daylight());
+    glUniform1f(skyShader_.uniformLocation("uDayPhase"),world.dayPhase());
     glBindVertexArray(staticVao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
@@ -1303,6 +1326,7 @@ void Scene3D::render(const World& world, float aspect) {
 
     litShader_.use();
     glUniform1f(litShader_.uniformLocation("uDaylight"),world.daylight());
+    glUniform1f(litShader_.uniformLocation("uDayPhase"),world.dayPhase());
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, npcAtlas_);
     glUniform1i(npcAtlasLocation_, 0);

@@ -1,5 +1,7 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "Renderer.h"
+#include "FoodIcons.h"
+#include "HudIcons.h"
 #include "TycoonUI.h"
 #include "TycoonSave.h"
 #include "EmbeddedAssets.h"
@@ -964,7 +966,7 @@ void Renderer::drawTitlePage(Page page, float time, int hovered, bool fullscreen
         board(367,316,546,293,false);
         centered(640,335,3.3f,cream,page == Page::Guide?"PANDUAN WARVA":"PAUSE");
         if(page == Page::Guide){
-            centered(640,384,1.8f,cream,"KLIK PELANGGAN SAAT MENU SIAP");
+            centered(640,384,1.8f,cream,"KLIK IKON PESAN, LALU ANTAR");
             centered(640,410,1.8f,cream,"TAB: PINDAH FOKUS WARUNG / PARKIR");
             centered(640,436,1.8f,cream,"NASI GORENG 20 | MIE GORENG 16");
             centered(640,462,1.8f,cream,"SATE AYAM 25 | KOPI 10 KOIN");
@@ -1802,7 +1804,7 @@ void Renderer::drawWorldLabels(const World& world) {
         const glm::vec2 head = camera.project(
             tileToWorld(world.parkingAttendant(), 2.55f), aspect);
         if (onScreen(head)) {
-            const std::string tag = std::string("PARKIR: ")+world.parkingWorkerStatus();
+            const std::string tag = world.parkingWorkerRiding()?"PARKIR":world.parkingWorkerMoving()?"JALAN":"SIAGA";
             const float tagWidth = textWidth(tag, 1.4f) + 14.0f;
             const float tx = std::clamp(head.x - tagWidth * 0.5f, 8.0f,
                                         kVirtualWidth - tagWidth - 8.0f);
@@ -1832,62 +1834,46 @@ void Renderer::drawWorldLabels(const World& world) {
         }
     }
 
-    for (std::size_t i = 1; i < actors.size(); ++i) {
-        const Character& c = actors[i];
-        if (c.state != CustomerState::Seated && c.state != CustomerState::OrderReady && c.state != CustomerState::WaitingTable && c.state != CustomerState::ParkingHandoff && c.state != CustomerState::Eating) continue;
-
-        const float headHeight = (c.state == CustomerState::Seated ||
-                                  c.state == CustomerState::OrderReady ||
-                                  c.state == CustomerState::Eating)
-                                     ? (c.npcStyle == NpcStyle::Pocong || c.npcStyle == NpcStyle::Kuntilanak ? 2.65f : 2.40f)
-                                     : 2.65f;
-        const glm::vec2 head = projectActor(c, headHeight);
-        if (!onScreen(head)) continue;
-
-        const bool hovered = world.hoveredCustomer() == c.id;
-        if (c.state == CustomerState::OrderReady) {
-            // Ready bubble: hard pulse keeps it readable over the dusk scene.
-            const float pulse = 0.5f + 0.5f * std::sin(world.elapsed() * 6.0f);
-            const std::string text = std::string(world.isRegular(c)?"SIAP (LOYAL): ":"SIAP: ")+dishName(c.dish);
-            const float width = textWidth(text, 2.0f) + 26.0f;
-            const float x = std::clamp(head.x - width * 0.5f, 8.0f,
-                                       kVirtualWidth - width - 8.0f);
-            const float y = head.y - 58.0f;
-
-            pushRect(x - 3.0f, y - 3.0f, x + width + 3.0f, y + 37.0f,
-                     {0.08f, 0.05f, 0.02f, 0.9f});
-            pushPanel(x, y, x + width, y + 34.0f,
-                      {0.30f + 0.14f * pulse, 0.17f, 0.06f, 0.97f},
-                      hovered ? cream : gold);
-            pushText(x + 13.0f, y + 9.0f, 2.0f, gold, text);
-            // Speech tail pointing at the customer.
-            pushDiamond(head.x, y + 39.0f, 7.0f, 5.0f, gold);
-            pushDiamond(head.x, y + 38.0f, 4.0f, 3.0f, {0.24f, 0.14f, 0.05f, 1.0f});
-        } else {
-            std::string label;
-            float progress=0.f;
-            if(c.state==CustomerState::Seated){
-                if(c.cookStarted){label=std::string("MASAK ")+std::to_string(static_cast<int>(std::ceil(c.cookLeft)))+"D";progress=std::clamp(1.f-c.cookLeft/dishCook(c.dish),0.f,1.f);}
-                else label="ANTRE MASAK";
-            }else if(c.state==CustomerState::Eating){label="MAKAN "+std::to_string(static_cast<int>(std::ceil(c.eatLeft)))+"D";progress=1.f;}
-            else if(c.state==CustomerState::WaitingTable)label="TUNGGU MEJA";
-            else label="TUNGGU PARKIR";
-            const float width=std::max(90.f,textWidth(label,1.55f)+18.f);
-            const float x=std::clamp(head.x-width*.5f,8.f,kVirtualWidth-width-8.f),y=head.y-38.f;
-            pushPanel(x,y,x+width,y+25,labelFill,labelBorder);
-            pushText(x+9,y+3,1.55f,cream,label);
-            if(c.state==CustomerState::Seated||c.state==CustomerState::Eating){pushRect(x+5,y+19,x+width-5,y+22,{.21f,.22f,.20f,1.f});pushRect(x+5,y+19,x+5+(width-10)*progress,y+22,{.42f,.83f,.54f,1.f});}
+    auto foodIcon=[&](Dish dish,float x,float y,float pixel){
+        int index=std::clamp(static_cast<int>(dish),0,4);
+        for(int row=0;row<food_icons::size;++row){const char* scan=food_icons::pixels[index][row];
+            for(int col=0;col<food_icons::size;){int end=col+1;while(end<food_icons::size&&scan[end]==scan[col])++end;
+                if(scan[col]!='.'){auto rgb=food_icons::color(scan[col]);pushRect(x+col*pixel,y+row*pixel,x+end*pixel,y+(row+1)*pixel,{rgb.r,rgb.g,rgb.b,1.f});}col=end;
+            }
         }
+    };
+    for(std::size_t i=1;i<actors.size();++i){
+        const Character& c=actors[i];
+        if(c.state!=CustomerState::Seated&&c.state!=CustomerState::OrderReady&&c.state!=CustomerState::Eating&&c.state!=CustomerState::WaitingTable)continue;
+        const auto head=projectActor(c,c.state==CustomerState::WaitingTable?2.65f:2.5f);
+        if(!onScreen(head))continue;
+        if(c.state==CustomerState::WaitingTable){float x=std::clamp(head.x-53.f,8.f,kVirtualWidth-114.f);pushPanel(x,head.y-29,x+106,head.y-5,labelFill,labelBorder);pushText(x+7,head.y-24,1.9f,cream,"TUNGGU");continue;}
+        const bool ready=c.state==CustomerState::OrderReady, request=c.state==CustomerState::Seated&&!c.orderTaken;
+        const bool taking=world.servingCustomer()==c.id&&request;
+        const glm::vec4 green{.35f,.85f,.52f,1},blue{.36f,.72f,.95f,1};
+        const glm::vec4 border=ready?green:request?gold:c.cookStarted?blue:labelBorder;
+        const float x=std::clamp(head.x-36.f,8.f,kVirtualWidth-80.f),y=head.y-81.f;
+        pushPanel(x,y,x+72,y+76,labelFill,world.hoveredCustomer()==c.id?cream:border);
+        foodIcon(c.dish,x+12,y+3,2.f);
+        std::string label=ready?"ANTAR":request?(taking?"CATAT":"PESAN"):c.state==CustomerState::Eating?"MAKAN":c.cookStarted?std::to_string(static_cast<int>(std::ceil(world.cookSeconds(c))))+" D":"ANTRE";
+        const float labelScale=std::min(2.f,2.f*64.f/std::max(1.f,textWidth(label,2.f)));
+        pushText(x+(72-textWidth(label,labelScale))*.5f,y+50,labelScale,cream,label);
+        float ratio=std::clamp(c.patience/std::max(1.f,progression::trait(static_cast<int>(c.npcStyle)).patience+(world.isRegular(c)?world.progress().regularBonus():0.f)+12.f),0.f,1.f);
+        if(c.state==CustomerState::Seated&&c.cookStarted)ratio=std::clamp(1.f-c.cookLeft/dishCook(c.dish),0.f,1.f);
+        if(c.state==CustomerState::Eating)ratio=1.f;
+        pushRect(x+4,y+69,x+68,y+73,{.25f,.24f,.20f,1});pushRect(x+4,y+69,x+4+64*ratio,y+73,border);
+        pushDiamond(head.x,y+80,5,4,border);
     }
 }
+
 
 void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
     const glm::vec4 cream{0.96f, 0.89f, 0.72f, 1.0f};
     const glm::vec4 gold{0.98f, 0.72f, 0.36f, 1.0f};
-    const glm::vec4 muted{0.66f, 0.75f, 0.80f, 1.0f};
-    const glm::vec4 panelFill{0.055f, 0.085f, 0.115f, 0.95f};
+    const glm::vec4 muted{0.84f, 0.89f, 0.91f, 1.0f};
+    const glm::vec4 panelFill{0.045f, 0.070f, 0.095f, 1.0f};
     const glm::vec4 panelBorder{0.30f, 0.46f, 0.50f, 1.0f};
-    const glm::vec4 red{0.90f, 0.33f, 0.26f, 1.0f};
+    const glm::vec4 red{1.f, 0.48f, 0.40f, 1.0f};
 
     // Soft vignette gives the pixel UI a screen-print feel.
     pushGradientRect(0.0f, 0.0f, kVirtualWidth, 118.0f,
@@ -1897,92 +1883,68 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
                      {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},
                      {0.0f, 0.0f, 0.0f, 0.58f}, {0.0f, 0.0f, 0.0f, 0.58f});
 
-    // WARVA kitchen live panel. One stove, seven ingredients, one shared source of truth.
-    if(world.result()==ShiftResult::Playing){
-        const auto& inv=world.inventory();const auto* order=world.cookingOrder();
-        const glm::vec4 green{.42f,.83f,.54f,1.f};
-        pushPanel(24,122,404,260,panelFill,panelBorder);
-        pushText(40,130,1.8f,gold,"DAPUR "+std::to_string(world.cookingCount())+"/"+std::to_string(world.progress().stoves())+"  ANTRE "+std::to_string(world.kitchenWaiting()));
-        if(order){
-            const auto seconds=std::to_string(static_cast<int>(std::ceil(order->cookLeft)))+" D";
-            pushText(40,152,1.7f,cream,std::string(dishName(order->dish))+"  "+seconds);
-            float progress=std::clamp(1.f-order->cookLeft/dishCook(order->dish),0.f,1.f);
-            pushRect(40,173,388,179,{.17f,.24f,.27f,1.f});pushRect(40,173,40+348*progress,179,green);
-        }else pushText(40,152,1.7f,muted,"KOMPOR KOSONG");
-        for(int i=0;i<economy::count;++i){
-            const int col=i%4,row=i/4;const float x=40+col*87.f,y=190+row*26.f;
-            pushText(x,y,1.35f,inv.stock[i]==0?red:inv.stock[i]<=2?gold:cream,std::string(economy::names[i])+" "+std::to_string(inv.stock[i]));
+    auto foodIcon=[&](Dish dish,float x,float y,float pixel){
+        int index=std::clamp(static_cast<int>(dish),0,4);
+        for(int row=0;row<food_icons::size;++row){const char* scan=food_icons::pixels[index][row];
+            for(int col=0;col<food_icons::size;){int end=col+1;while(end<food_icons::size&&scan[end]==scan[col])++end;
+                if(scan[col]!='.'){auto rgb=food_icons::color(scan[col]);pushRect(x+col*pixel,y+row*pixel,x+end*pixel,y+(row+1)*pixel,{rgb.r,rgb.g,rgb.b,1.f});}col=end;
+            }
         }
-        pushText(40,242,1.25f,muted,"MERAH: HABIS   KUNING: STOK RENDAH");
+    };
+    auto fit=[&](float x,float y,float w,float scale,const glm::vec4& color,const std::string& t){pushText(x,y,std::min(scale,scale*w/std::max(1.f,textWidth(t,scale))),color,t);};
+    if(world.result()==ShiftResult::Playing){
+        const auto& inv=world.inventory();const glm::vec4 green{.48f,.91f,.64f,1};
+        pushPanel(24,122,404,260,panelFill,panelBorder);
+        fit(39,130,350,2.3f,gold,"DAPUR "+std::to_string(world.cookingCount())+"/"+std::to_string(world.progress().stoves())+" | ANTRE "+std::to_string(world.kitchenWaiting()));
+        int n=0;for(const auto& c:world.characters())if(!c.player&&c.state==CustomerState::Seated&&c.cookStarted){
+            float x=39+n*174.f;foodIcon(c.dish,x,151,1.25f);
+            pushText(x+36,152,2.3f,cream,std::to_string(static_cast<int>(std::ceil(world.cookSeconds(c))))+"s");
+            float progress=std::clamp(1.f-c.cookLeft/dishCook(c.dish),0.f,1.f);
+            pushRect(x+36,176,x+157,182,{.17f,.24f,.27f,1.f});pushRect(x+36,176,x+36+121*progress,182,green);if(++n>=2)break;
+        }
+        if(!n)pushText(39,158,2.1f,cream,"TUNGGU PESAN");
+        for(int i=0;i<economy::count;++i){
+            int col=i%4,row=i/4;float x=39+col*87.f,y=190+row*32.f;
+            constexpr float px=2.1f;
+            for(int r=0;r<hud_icons::size;++r)for(int c=0;c<hud_icons::size;++c){char ch=hud_icons::pixels[i][r][c];if(ch=='.')continue;
+                auto rgb=food_icons::color(ch);pushRect(x+c*px,y+r*px,x+(c+1)*px,y+(r+1)*px,{rgb.r,rgb.g,rgb.b,1});}
+            fit(x+30,y+3,54,2.4f,inv.stock[i]==0?red:inv.stock[i]<=2?gold:cream,std::to_string(inv.stock[i]));
+        }
     }
-
     if(world.result()==ShiftResult::Playing){
         const auto event=world.currentEvent();const auto& p=world.progress();
         pushPanel(856,122,1256,215,panelFill,panelBorder);
-        pushText(870,130,1.65f,event==progression::Event::None?muted:gold,std::string("EVENT: ")+progression::name(event));
-        pushText(870,153,1.35f,cream,progression::description(event));
-        pushText(870,177,1.5f,gold,"USAHA LV "+std::to_string(p.level())+"  |  TIP "+std::to_string(world.todayTips())+" K");
-        pushText(870,195,1.3f,muted,p.autoServe?"ASISTEN AKTIF - 2 K / PESANAN":"LAYANAN MANUAL");
+        fit(872,130,366,2.4f,event==progression::Event::None?cream:gold,progression::name(event));
+        fit(872,161,366,2.1f,cream,"USAHA LV "+std::to_string(p.level())+" | TIP "+std::to_string(world.todayTips())+" K");
+        pushText(872,188,1.9f,cream,p.autoServe?"ASISTEN AKTIF":"MANUAL");
     }
 
-    // --- Coin / target panel -------------------------------------------------
-    pushPanel(24.0f, 20.0f, 404.0f, 112.0f, panelFill, panelBorder);
-    pushText(40.0f, 30.0f, 1.8f, muted, "KOIN");
-    pushText(40.0f, 50.0f, 4.6f, gold, std::to_string(world.coins()));
-    const std::string target = "/ " + std::to_string(world.coinTarget());
-    pushText(40.0f + textWidth(std::to_string(world.coins()), 4.6f) + 10.0f,
-             60.0f, 2.2f, cream, target);
-    pushRect(40.0f, 96.0f, 388.0f, 104.0f, {0.10f, 0.13f, 0.15f, 1.0f});
-    const float coinRatio = std::clamp(
-        static_cast<float>(world.coins()) /
-            std::max(1, world.coinTarget()), 0.0f, 1.0f);
-    pushRect(40.0f, 96.0f, 40.0f + 348.0f * coinRatio, 104.0f, gold);
-    pushDiamond(374.0f, 40.0f, 12.0f, 12.0f, {0.55f, 0.37f, 0.12f, 1.0f});
-    pushDiamond(374.0f, 40.0f, 8.0f, 8.0f, gold);
-
-    // --- Time / reputation / customers --------------------------------------
-    pushPanel(856.0f, 20.0f, 1256.0f, 112.0f, panelFill, panelBorder);
-    pushLine(1010.0f, 30.0f, 1010.0f, 90.0f, 2.0f,
-             {panelBorder.r, panelBorder.g, panelBorder.b, 0.45f});
-
-    pushText(872.0f, 28.0f, 1.6f, muted, "WAKTU");
-    const int seconds = std::max(0, static_cast<int>(std::ceil(world.timeLeft())));
-    char clock[8];
-    std::snprintf(clock, sizeof(clock), "%d:%02d", seconds / 60, seconds % 60);
-    pushText(872.0f, 46.0f, 3.2f, world.timeLeft() < 15.0f ? red : cream, clock);
-    pushRect(872.0f, 84.0f, 994.0f, 92.0f, {0.10f, 0.13f, 0.15f, 1.0f});
-    const float timeRatio = std::clamp(
-        world.timeLeft() / std::max(0.001f, world.shiftLength()), 0.0f, 1.0f);
-    pushRect(872.0f, 84.0f, 872.0f + 122.0f * timeRatio, 92.0f,
-             world.timeLeft() < 15.0f ? red : muted);
-
-    pushText(1030.0f, 28.0f, 1.6f, muted, "REPUTASI");
-    for (int i = 0; i < world.maxReputation(); ++i) {
-        const bool active = i < world.reputation();
-        const float cx = 1042.0f + static_cast<float>(i) * 30.0f;
-        pushDiamond(cx, 58.0f, 10.0f, 9.0f,
-                    active ? red : glm::vec4{0.24f, 0.22f, 0.22f, 1.0f});
-        pushDiamond(cx, 58.0f, 5.5f, 5.0f,
-                    active ? gold : glm::vec4{0.13f, 0.13f, 0.14f, 1.0f});
-    }
-    pushText(1030.0f, 78.0f, 1.6f, cream,
-             "LAYAN " + std::to_string(world.served()) + "   HILANG " +
-                 std::to_string(world.lostCustomers()));
-
-    // WARVA V2: live parking conflict panel; hitbox shared with World::handleInput.
+    pushPanel(24,20,404,112,panelFill,panelBorder);
+    pushText(40,28,2.2f,cream,"KOIN");
+    fit(40,52,345,3.6f,gold,std::to_string(world.coins())+" / "+std::to_string(world.coinTarget()));
+    const float coinRatio=std::clamp(float(world.coins())/std::max(1,world.coinTarget()),0.f,1.f);
+    pushRect(40,96,388,104,{.15f,.22f,.25f,1});pushRect(40,96,40+348*coinRatio,104,gold);
+    pushPanel(856,20,1256,112,panelFill,panelBorder);
+    char hour[16];std::snprintf(hour,sizeof(hour),"%02d:%02d",world.clockMinutes()/60,world.clockMinutes()%60);
+    pushText(872,28,2.4f,gold,hour);pushText(872,53,2.f,cream,world.dayPeriod());
+    const int seconds=std::max(0,int(std::ceil(world.timeLeft())));char clock[12];std::snprintf(clock,sizeof(clock),"%d:%02d",seconds/60,seconds%60);
+    pushText(872,77,2.6f,seconds<15?red:cream,clock);
+    pushLine(1010,30,1010,102,2.f,panelBorder);
+    pushText(1027,28,2.0f,cream,"REPUTASI");
+    for(int i=0;i<world.maxReputation();++i)pushDiamond(1040+i*35.f,59,11,10,i<world.reputation()?gold:glm::vec4{.28f,.3f,.32f,1});
+    fit(1027,79,214,2.f,cream,"LAYAN "+std::to_string(world.served())+" | BATAL "+std::to_string(world.lostCustomers()));
     pushPanel(440,20,840,150,panelFill,panelBorder);
-    pushText(454,29,1.7f,cream,"HARI "+std::to_string(world.day())+"  SALDO "+std::to_string(world.wallet()));
-    pushText(454,51,2.0f,world.parkingMotors()>=world.motorCapacity()?red:gold,"MOTOR "+std::to_string(world.parkingMotors())+"/"+std::to_string(world.motorCapacity())+(world.layout().moreParking?"  MOBIL "+std::to_string(world.parkingCars())+"/1":""));
-    pushText(454,76,1.5f,world.parkingWaiting()>0?gold:muted,"ANTRE "+std::to_string(world.parkingWaiting())+"/3  BATAL "+std::to_string(world.parkingLost()));
-    pushText(454,96,1.4f,muted,"BAYAR "+std::to_string(world.parkingPaid())+(world.parkingWaiting()>0?"  SISA ANTRE "+std::to_string(world.parkingWaitLeft())+"D":""));
-    pushPanel(454,118,826,143,{.13f,.26f,.22f,1.f},panelBorder);
-    pushText(465,123,1.5f,cream,world.parkingQueueEnabled()?"KLIK: IZINKAN ANTRE":"KLIK: TOLAK JIKA PENUH");
+    fit(454,29,370,2.3f,gold,"HARI "+std::to_string(world.day())+" | SALDO "+std::to_string(world.wallet()));
+    fit(454,57,370,2.2f,world.parkingMotors()>=world.motorCapacity()?red:cream,"MOTOR "+std::to_string(world.parkingMotors())+"/"+std::to_string(world.motorCapacity())+(world.layout().moreParking?" | MOBIL "+std::to_string(world.parkingCars())+"/1":""));
+    fit(454,86,370,2.1f,cream,"TITIP "+std::to_string(world.parkingWaiting())+"/3 | BAYAR "+std::to_string(world.parkingPaid()));
+    pushPanel(454,118,826,143,{.15f,.31f,.26f,1},panelBorder);
+    pushText(465,120,2.f,cream,world.parkingQueueEnabled()?"TITIP: ON":"TITIP: OFF");
     // --- Intro banner -------------------------------------------------------
     const float elapsed = world.elapsed();
     if ((elapsed < 9.0f || world.closing()) && world.result() == ShiftResult::Playing) {
         const float alpha =
             world.closing() || elapsed < 6.0f ? 1.0f : 1.0f - (elapsed - 6.0f) / 3.0f;
-        const std::string text = world.closing() ? "WARUNG TUTUP - PELANGGAN SEDANG PULANG" : "KLIK PELANGGAN SAAT PESANAN SIAP";
+        const std::string text = world.closing() ? "WARUNG TUTUP - PELANGGAN SEDANG PULANG" : "KUNING: PESAN | HIJAU: ANTAR";
         const float width = textWidth(text, 2.0f) + 44.0f;
         const float x = (kVirtualWidth - width) * 0.5f;
         const float y = 596.0f;
@@ -2012,27 +1974,15 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
                  {cream.r, cream.g, cream.b, alpha}, world.toast());
     }
 
-    // --- Bottom control strip ----------------------------------------------
-    pushPanel(24.0f, 646.0f, 640.0f, 700.0f, panelFill, panelBorder);
-    pushKeycap(40.0f, 654.0f, "KLIK");
-    pushText(116.0f, 659.0f, 1.8f, cream, "LAYANI PELANGGAN");
-    pushKeycap(362.0f, 654.0f, "ESC");
-    pushText(416.0f, 659.0f, 1.8f, cream, "PAUSE");
-    pushKeycap(500.0f, 654.0f, "F11");
-    pushText(554.0f, 659.0f, 1.8f, cream, "PENUH");
-
-    pushPanel(912.0f, 646.0f, 1256.0f, 700.0f, panelFill, panelBorder);
-    pushText(928.0f, 652.0f, 1.7f, muted, "WARUNG JAVA");
-    pushText(928,672,1.7f,gold,world.parkingFocus()?"TAB: WARUNG":"TAB: PARKIR");
-    pushText(1070,652,1.5f,muted,"MENU "+std::to_string(world.inventory().availableMenus())+"/"+std::to_string(world.inventory().menuCount()));
-
-    // Profile and parking revenue use the original unused bottom-centre strip.
+    pushPanel(24,646,640,700,panelFill,panelBorder);
+    fit(40,657,300,2.2f,cream,"KLIK: PESAN / ANTAR");
+    fit(355,657,150,2.0f,cream,"ESC: PAUSE");pushText(514,657,2.0f,cream,"F11");
     pushPanel(652,646,900,700,panelFill,panelBorder);
-    const std::string playerName = profile.name.empty() ? "PEMAIN" : profile.name;
-    const float nameScale = std::min(1.9f, 1.9f*224.f/std::max(1.f,textWidth(playerName,1.9f)));
-    pushText(664,650,nameScale,cream,playerName);
-    pushText(664,669,1.5f,gold,"LV "+std::to_string(profile.level())+"  EXP "+std::to_string(profile.levelExp())+"/"+std::to_string(PlayerProfile::expPerLevel));
-    pushText(664,685,1.3f,muted,"PARKIR "+formatRupiah(world.parkingIncome()));
+    fit(664,652,222,2.1f,cream,profile.name.empty()?"PEMAIN":profile.name);
+    fit(664,676,222,2.0f,gold,"LV "+std::to_string(profile.level())+" | EXP "+std::to_string(profile.levelExp()));
+    pushPanel(912,646,1256,700,panelFill,panelBorder);
+    fit(928,653,312,2.2f,cream,world.parkingFocus()?"TAB: WARUNG":"TAB: PARKIR");
+    fit(928,677,312,2.0f,gold,"PARKIR +"+std::to_string(world.dailyReport().parking)+" K");
 
     // --- Result overlay -----------------------------------------------------
     if (world.result() != ShiftResult::Playing) {

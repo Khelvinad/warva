@@ -33,7 +33,7 @@ void faceHeading(Character& character, const glm::vec2& delta) {
 World::World() { restart(); }
 
 void World::restart() {
-    buildActive_=false; supplierOpen_=false; managementOpen_=false;autoService_=false;todayTips_=0; ++day_; ++layoutRevision_; elapsed_=0; introTimer_=0;
+    buildActive_=false; supplierOpen_=false; managementOpen_=false;autoService_=false;takingOrder_=returningOrder_=false;todayTips_=0; ++day_; ++layoutRevision_; elapsed_=0; introTimer_=0;
     if(economy_.today.day!=0&&economy_.today.day!=day_)economy_=economy_.checkpoint(true);
     economy_.startDay(day_);economy_.specialUnlocked=progress_.special();coinTarget_=progress_.target();
     characters_.clear(); tables_.clear(); props_.clear(); vehicles_.clear();
@@ -276,17 +276,19 @@ void World::handleInput(Input& input) {
             }
         }
         hoveredCustomer_ = customerAt(tile, 0.85f);
-        for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::OrderReady){
+        for(const auto& c:characters_)if(!c.player&&(c.state==CustomerState::OrderReady||(c.state==CustomerState::Seated&&!c.orderTaken))){
             auto foot=camera_.project(tileToWorld(c.position),aspect());
             auto head=camera_.project(tileToWorld(c.position,2.5f),aspect());
-            if(std::abs(mouse.x-foot.x)<42 && mouse.y>=head.y-65 && mouse.y<=foot.y+12){hoveredCustomer_=c.id;break;}
+            const float bubbleX=std::clamp(head.x-36.f,8.f,kVirtualWidth-80.f);
+            if((mouse.x>=bubbleX&&mouse.x<=bubbleX+72.f&&mouse.y>=head.y-81.f&&mouse.y<=head.y-5.f)||(std::abs(mouse.x-foot.x)<42&&mouse.y>=head.y&&mouse.y<=foot.y+12)){hoveredCustomer_=c.id;break;}
         }
     }
 
     // Always consume the click, even when the cursor is above the horizon.
     if (input.consumeClick() && result_ == ShiftResult::Playing && overGround) {
-        if(const auto* c=findCharacter(hoveredCustomer_);c&&c->state==CustomerState::OrderReady)handleServeClick(c->position);
-        else handleServeClick(clickTile);
+        if(const auto* c=findCharacter(hoveredCustomer_);c&&(c->state==CustomerState::OrderReady||(c->state==CustomerState::Seated&&!c->orderTaken))){
+            if(staffBusy())setToast("PELAYAN MASIH JALAN",1.4f);else startServe(*c);
+        }else handleServeClick(clickTile);
     }
 }
 
@@ -295,7 +297,7 @@ void World::handleServeClick(const glm::vec2& tilePoint) {
     if (index < 0) return;
 
     const Character* customer = findCharacter(index);
-    if (customer == nullptr || customer->state != CustomerState::OrderReady) {
+    if (customer == nullptr || !(customer->state==CustomerState::OrderReady||(customer->state==CustomerState::Seated&&!customer->orderTaken))) {
         return;
     }
     if (staffBusy()) {
@@ -328,7 +330,7 @@ void World::update(float dt) {
         // Let served guests eat and vehicles finish entering/exiting.
         // Unserved guests leave without reputation penalty or parking fee.
         for (auto& customer : characters_) {
-            if (customer.player) continue;
+            if (customer.player||customer.pedestrianLeg!=0) continue;
             if (customer.state == CustomerState::WaitingTable || customer.state == CustomerState::WalkingIn ||
                 customer.state == CustomerState::Seated ||
                 customer.state == CustomerState::OrderReady)
@@ -338,29 +340,29 @@ void World::update(float dt) {
 
     Character& staff = characters_.front();
 
-    // Staff finish a serve the moment they reach the customer.
-    if (servingCustomer_ >= 0) {
-        const Character* customer = findCharacter(servingCustomer_);
-        if (customer == nullptr || customer->state != CustomerState::OrderReady) {
-            servingCustomer_ = -1;
-            staff.target = staffHome_;
-            staff.moving = true;
-        } else if (glm::length(staff.position - servePoint_) <= kArriveRadius) {
-            finishServe();
+    // A manual/automatic click first sends the waiter to the table, then to the kitchen.
+    if(servingCustomer_>=0){
+        auto* customer=findCharacter(servingCustomer_);
+        bool valid=customer&&(takingOrder_?(customer->state==CustomerState::Seated&&!customer->orderTaken):customer->state==CustomerState::OrderReady);
+        if(!valid){servingCustomer_=-1;takingOrder_=returningOrder_=false;staff.target=staffHome_;staff.moving=true;}
+        else if(glm::length(staff.position-servePoint_)<=kArriveRadius){
+            if(takingOrder_&&!returningOrder_){returningOrder_=true;servePoint_=staffHome_;staff.target=staffHome_;staff.moving=true;setToast("PESANAN DICATAT - KE DAPUR",1.4f);}
+            else if(takingOrder_){customer->orderTaken=true;servingCustomer_=-1;takingOrder_=returningOrder_=false;setToast("PESANAN MASUK DAPUR",1.3f);}
+            else finishServe();
         }
     }
-
     if(!closing()&&progress_.autoServe&&!staffBusy()){
         const Character* selected=nullptr;
-        for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::OrderReady&&(!selected||c.patience<selected->patience))selected=&c;
+        for(const auto& c:characters_)if(!c.player&&(c.state==CustomerState::OrderReady||(c.state==CustomerState::Seated&&!c.orderTaken))){
+            if(!selected||(c.state==CustomerState::OrderReady&&selected->state!=CustomerState::OrderReady)||(c.state==selected->state&&c.patience<selected->patience))selected=&c;
+        }
         if(selected){startServe(*selected);autoService_=true;}
     }
-    moveCharacter(staff, kStaffSpeed, dt);
+    moveCharacter(staff,kStaffSpeed,dt);
 
     updateValet(dt);
     updateKitchen();
-    const int expired=parkingQueue_.tick(dt);
-    if(expired>0){parkingLost_+=expired;setToast("ANTREAN PARKIR - PELANGGAN PERGI",2.f);}
+    // Accepted valet tickets remain until the vehicle is parked or the owner retrieves it.
     // Spawn new customers while there is room to seat them.
     spawnTimer_ -= dt*progression::arrivalRate(currentEvent());
     if (!closing() && spawnTimer_ <= 0.0f) {
@@ -377,13 +379,14 @@ void World::update(float dt) {
     for (std::size_t i = 0; i < characters_.size(); ++i) {
         Character& customer = characters_[i];
         if (customer.player) continue;
+        if(customer.pedestrianLeg!=0){updatePedestrian(customer,dt);continue;}
 
         switch (customer.state) {
         case CustomerState::ParkingHandoff:
             break; // attendant is moving the vehicle; customer waits off the lane
         case CustomerState::WaitingTable: {
             const int seat=freeTable();
-            if(seat>=0){customer.seat=seat;tables_[seat].guestId=customer.id;customer.state=CustomerState::WalkingIn;customer.target=tableSpot(tables_[seat].position);customer.moving=true;}
+            if(seat>=0){customer.waitingPoint=-1;customer.seat=seat;tables_[seat].guestId=customer.id;customer.state=CustomerState::WalkingIn;customer.target=tableSpot(tables_[seat].position);customer.moving=true;}
             else {moveCharacter(customer,kCustomerSpeed,dt);customer.patience-=dt;if(customer.patience<=0.f){++lostCustomers_;beginLeaving(customer,true);setToast("MEJA PENUH - PELANGGAN PULANG",2.f);}}
             break;
         }
@@ -391,7 +394,7 @@ void World::update(float dt) {
             const Table& table = tables_[static_cast<std::size_t>(customer.seat)];
             if (moveCharacter(customer, kCustomerSpeed, dt)) {
                 customer.state=CustomerState::Seated;
-                customer.patience=progression::trait(static_cast<int>(customer.npcStyle)).patience+(isRegular(customer)?progress_.regularBonus():0.f);customer.cookStarted=false;customer.cookLeft=dishCook(customer.dish);
+                customer.patience=progression::trait(static_cast<int>(customer.npcStyle)).patience+(isRegular(customer)?progress_.regularBonus():0.f)+12.f;customer.orderTaken=false;customer.cookStarted=false;customer.cookLeft=dishCook(customer.dish);
                 customer.position = tableSpot(table.position);
                 customer.target = customer.position;
                 customer.heading = 3.14159265f;
@@ -446,7 +449,15 @@ void World::update(float dt) {
             }
             break;
         case CustomerState::Leaving: {
-            if(customer.vehicleId<0){moveCharacter(customer,kCustomerSpeed,dt);break;}
+            if(customer.vehicleId>=0){
+                const auto* v=findVehicle(customer.vehicleId);
+                if(v&&v->state==VehicleState::DrivingIn)break;
+                if(v&&v->slot<0){customer.state=CustomerState::Mounting;customer.target=customer.vehicleSpot+glm::vec2{0,1.35f};customer.moving=true;break;}
+            }
+            if(customer.vehicleId<0){
+                if(moveCharacter(customer,kCustomerSpeed,dt)&&customer.pedestrian){customer.pedestrianLeg=3;customer.target={map::entrance.x,25.15f};customer.moving=true;}
+                break;
+            }
             if(customer.leavingAngry && !customer.parkingVisit){
                 if(parkingClerk_==customer.id) parkingClerk_=-1;
                 customer.state=CustomerState::Mounting;
@@ -488,7 +499,7 @@ void World::update(float dt) {
         vehicles_.erase(std::remove_if(vehicles_.begin(),vehicles_.end(),[&](const Vehicle& v){return v.id==c.vehicleId;}),vehicles_.end());
     characters_.erase(std::remove_if(characters_.begin()+1,characters_.end(),[](const Character& c){
         return (c.state==CustomerState::RidingOut&&c.driveStage==4)||
-            (c.state==CustomerState::Leaving&&c.vehicleId<0&&!c.moving&&glm::length(c.position-c.target)<=kArriveRadius);
+            (c.state==CustomerState::Leaving&&c.vehicleId<0&&c.pedestrianLeg==0&&!c.pedestrian&&!c.moving&&glm::length(c.position-c.target)<=kArriveRadius);
     }),characters_.end());
     if (!closing()) processParkingQueue();
     else if (characters_.size() == 1 && vehicles_.empty()) {
@@ -497,7 +508,7 @@ void World::update(float dt) {
     } else if (closingLeft_ <= 0.f) {
         // Fail-safe only: a broken route must not trap the player forever.
         characters_.erase(characters_.begin()+1,characters_.end());
-        vehicles_.clear(); for (auto& table : tables_) table.guestId=-1;
+        vehicles_.clear();parkingQueue_.clear(); for (auto& table : tables_) table.guestId=-1;
         parkingClerk_=activeDriver_=servingCustomer_=cookingId_=-1;resetValet();
         result_=closingResult_;
         setToast("PENUTUPAN: BATAS WAKTU JALUR",4.f);
@@ -507,19 +518,18 @@ void World::update(float dt) {
 void World::beginClosing(ShiftResult result) {
     if (closing()) return;
     closingResult_=result; closingLeft_=90.f;
-    parkingQueue_.clear(); servingCustomer_=-1;
+    servingCustomer_=-1;takingOrder_=returningOrder_=false;
     characters_.front().target=staffHome_; characters_.front().moving=true;
     setToast("WARUNG TUTUP - PELANGGAN PULANG",4.f);
 }
 
 void World::startServe(const Character& customer) {
     autoService_=false;
-    servingCustomer_ = customer.id;
-    servePoint_ = customer.position + glm::vec2{0.0f,0.85f};
-
-    Character& staff = characters_.front();
-    staff.target = servePoint_;
-    staff.moving = true;
+    servingCustomer_=customer.id;
+    takingOrder_=customer.state==CustomerState::Seated&&!customer.orderTaken;
+    returningOrder_=false;
+    servePoint_=customer.position+glm::vec2{0.f,.85f};
+    Character& staff=characters_.front();staff.target=servePoint_;staff.moving=true;
 }
 
 void World::finishServe() {
@@ -552,12 +562,22 @@ void World::finishServe() {
 void World::beginLeaving(Character& customer, bool angry) {
     if(angry&&!closing())progress_.lostGuest(static_cast<int>(customer.npcStyle));
     if(cookingId_==customer.id)cookingId_=-1;
+    // If a guest leaves before valet allocation, return their vehicle from staging.
+    if(customer.queuedVehicle){
+        for(int i=0;i<parkingWaiting();++i){const auto* q=parkingQueue_.at(i);if(!q||q->id!=customer.id)continue;
+            Character ticket;if(!parkingQueue_.popAt(i,ticket))break;
+            customer.slot=-1;customer.vehicleId=customer.id;customer.vehicleSpot={parking::queueX(ticket.queueIndex),parking::queueZ};
+            Vehicle v;v.id=customer.id;v.slot=-1;v.queueIndex=ticket.queueIndex;v.car=customer.car;v.position=customer.vehicleSpot;v.state=VehicleState::Parked;vehicles_.push_back(v);break;
+        }
+        customer.queuedVehicle=false;
+    }
+
     if (customer.seat >= 0 &&
         customer.seat < static_cast<int>(tables_.size())) {
         Table& table = tables_[static_cast<std::size_t>(customer.seat)];
         if (table.guestId == customer.id) table.guestId = -1;
     }
-    customer.seat = -1;
+    customer.seat = -1;customer.waitingPoint=-1;
     customer.leavingAngry = angry;
     customer.state = CustomerState::Leaving;
     customer.parkingVisit = false;
@@ -565,6 +585,50 @@ void World::beginLeaving(Character& customer, bool angry) {
     // Waiting points: x=14.5,13.4,12.3,11.2; all on the pedestrian plaza.
     customer.target = customer.vehicleId>=0 ? glm::vec2{map::pay.x-1.1f*float(customer.slot+1),map::pay.z} : entrance_;
     customer.moving = true;
+}
+
+// Walk outside the buildable grid on a sidewalk, then use ordinary A* inside.
+float World::pedestrianEdge(int side) const {
+    float x=side<0?-4.f:28.f;
+    for(int i=0;i<28;++i,x+=side*2.f){
+        auto p=camera_.project(tileToWorld({x,25.15f},1.2f),aspect());
+        if(p.x< -95.f||p.x>kVirtualWidth+95.f||p.y< -95.f||p.y>kVirtualHeight+95.f)return x;
+    }
+    return x;
+}
+glm::vec2 World::waitingPoint(int i) const {return {10.4f+1.15f*float(i),18.15f};}
+int World::freeWaitingPoint() const {
+    bool used[3]={false,false,false};
+    for(const auto& c:characters_)if(c.state==CustomerState::WaitingTable&&c.waitingPoint>=0&&c.waitingPoint<3)used[c.waitingPoint]=true;
+    for(int i=0;i<3;++i)if(!used[i])return i;
+    return -1;
+}
+void World::startPedestrian(Character& c){
+    c.pedestrian=true;c.pedestrianSide=(c.id%2)?-1:1;c.pedestrianLeg=1;
+    c.seat=-1;c.state=CustomerState::WalkingIn;
+    c.position={pedestrianEdge(c.pedestrianSide),25.15f};
+    c.target={map::entrance.x,25.15f};c.route.clear();c.moving=true;
+}
+void World::updatePedestrian(Character& c,float dt){
+    auto delta=c.target-c.position;float distance=glm::length(delta);
+    float step=std::min(distance,(c.pedestrianLeg==1||c.pedestrianLeg==4?4.f:3.f)*dt);
+    if(distance>.001f){c.position+=delta/distance*step;faceHeading(c,delta);c.walkPhase+=step*5.5f;}
+    c.moving=true;if(distance>step+.001f)return;c.position=c.target;
+    switch(c.pedestrianLeg){
+    case 1:c.pedestrianLeg=2;c.target=entrance_;break;
+    case 2:{
+        c.pedestrianLeg=0;c.route.clear();
+        if(closing()){beginLeaving(c,true);break;}
+        int seat=freeTable();
+        if(seat>=0){c.seat=seat;tables_[seat].guestId=c.id;c.state=CustomerState::WalkingIn;c.target=tableSpot(tables_[seat].position);}
+        else {int point=freeWaitingPoint();if(point<0){++lostCustomers_;beginLeaving(c,true);break;}
+            c.waitingPoint=point;c.state=CustomerState::WaitingTable;c.target=waitingPoint(point);c.patience=35.f;}
+        break;
+    }
+    case 3:c.pedestrianLeg=4;c.target={pedestrianEdge(c.pedestrianSide),25.15f};break;
+    case 4:c.pedestrianLeg=0;c.pedestrian=false;c.moving=false;break;
+    default:c.pedestrianLeg=0;break;
+    }
 }
 
 void World::spawnCustomer() {
@@ -602,35 +666,49 @@ void World::spawnCustomer() {
     int preferred=roll%5!=0?trait.dish:static_cast<int>(roll%4);
     if(currentEvent()==progression::Event::Rain&&roll%2==0)preferred=3;
     if(progress_.special()&&preferred==3&&roll%3==0)preferred=4;
-    customer.dish=static_cast<Dish>(preferred);
+    int available=economy_.choose(preferred);if(available<0)return;customer.dish=static_cast<Dish>(available);
     const bool ghost=customer.npcStyle==NpcStyle::Pocong||customer.npcStyle==NpcStyle::Kuntilanak;
     const bool motor=!ghost&&(customer.npcStyle==NpcStyle::AnakMotor||customer.npcStyle==NpcStyle::Ojol||visualRoll%3!=0);
     if(motor){
         customer.car=layout_.moreParking&&visualRoll%5u==0u&&customer.npcStyle!=NpcStyle::AnakMotor&&customer.npcStyle!=NpcStyle::Ojol;
         customer.parkingFee=parkingRate(customer.car);
         if(parking::refuses(customer.parkingFee,customer.car,static_cast<unsigned>(customer.id))){++parkingLost_;setToast("TARIF MAHAL - PELANGGAN BATAL",2.f);return;}
-        // A new arrival is queued before a bay or table is reserved.
-        const bool full=freeParkingSlot(customer.car)<0;
-        if(full&&!allowParkingQueue_){++parkingLost_;setToast("PARKIR PENUH - PELANGGAN BATAL",1.8f);return;}
-        customer.seat=-1;
+        const int bay=freeParkingSlot(customer.car);
+        bool older=false;
+        for(int i=0;i<parkingWaiting();++i){const auto* q=parkingQueue_.at(i);if(q&&q->car==customer.car)older=true;}
+        bool roadBusy=activeDriver_!=-1;
+        for(const auto& c:characters_)if(c.state==CustomerState::RidingIn||c.state==CustomerState::RidingOut)roadBusy=true;
+        // Reserve the bay immediately; the driver waits on the road only if the shared lane is busy.
+        if(bay>=0&&!older){
+            customer.seat=-1;customer.slot=bay;customer.vehicleId=customer.id;
+            customer.vehicleSpot={map::slots[bay].x,map::slots[bay].z};
+            customer.state=CustomerState::RidingIn;customer.driveStage=0;
+            int incoming=0;for(const auto& c:characters_)if(c.state==CustomerState::RidingIn&&c.id!=activeDriver_)++incoming;
+            customer.position={roadBusy?26.5f+3.5f*incoming:23.5f,21.5f};
+            Vehicle v;v.id=customer.id;v.slot=bay;v.car=customer.car;v.position=customer.position;
+            vehicles_.push_back(v);if(!roadBusy)activeDriver_=customer.id;characters_.push_back(customer);return;
+        }
+        if(bay<0&&!allowParkingQueue_){++parkingLost_;setToast("PARKIR PENUH - PELANGGAN BATAL",1.8f);return;}
+        // Handoff only the vehicle. Its owner continues directly to the dining area.
         bool occupied[3]={false,false,false};
         if(valetQueueIndex_>=0&&valetQueueIndex_<3)occupied[valetQueueIndex_]=true;
+        for(const auto& v:vehicles_)if(v.queueIndex>=0&&v.queueIndex<3)occupied[v.queueIndex]=true;
         for(int i=0;i<parkingWaiting();++i){int q=queuedSpot(i);if(q>=0&&q<3)occupied[q]=true;}
         for(int i=0;i<3;++i)if(!occupied[i]){customer.queueIndex=i;break;}
-        if(customer.queueIndex<0){++parkingLost_;setToast("AREA ANTRE PENUH",2.f);return;}
-        if(!parkingQueue_.push(std::move(customer))){++parkingLost_;setToast("ANTREAN PARKIR PENUH",2.f);return;}
-        if(full)setToast("PARKIR PENUH - PELANGGAN ANTRE",2.f);
-        processParkingQueue();
-        return;
+        if(customer.queueIndex<0||!parkingQueue_.push(customer)){++parkingLost_;setToast("AREA TITIP KENDARAAN PENUH",2.f);return;}
+        customer.queuedVehicle=true;
+        setToast("KENDARAAN DITITIP - TAMU MASUK",1.5f);
     }
+    if(!motor){startPedestrian(customer);characters_.push_back(customer);return;}
     if(seat<0){
         int waiting=0;for(const auto& c:characters_)waiting+=c.state==CustomerState::WaitingTable&&c.vehicleId<0;
-        if(waiting>=2)return;
+        if(waiting>=2&&!customer.queuedVehicle)return;
         customer.state=CustomerState::WaitingTable;customer.seat=-1;
-        customer.position=entrance_;customer.target=entrance_+glm::vec2{-1.2f*float(waiting+1),-2.f};
+        customer.position=entrance_;customer.waitingPoint=freeWaitingPoint();customer.target=customer.waitingPoint>=0?waitingPoint(customer.waitingPoint):entrance_+glm::vec2{-1.2f*float(std::min(waiting,2)+1),-2.f};
     }
     characters_.push_back(customer);
     if(seat>=0)tables_[static_cast<std::size_t>(seat)].guestId=customer.id;
+    if(customer.queuedVehicle)processParkingQueue();
 }
 
 int World::freeParkingSlot(bool car) const {
@@ -653,20 +731,18 @@ void World::toggleParkingPolicy(){
 }
 
 void World::processParkingQueue(){
-    // Admit the oldest compatible vehicle, independently of dining capacity.
-    if(parkingQueue_.empty()||result_!=ShiftResult::Playing||closing()||activeDriver_!=-1||valetPhase_!=0||parkingClerk_!=-1||economy_.availableMenus()==0)return;
-    for(const auto& c:characters_)if(c.state==CustomerState::RidingOut)return;
+    if(parkingQueue_.empty()||result_!=ShiftResult::Playing||closing()||activeDriver_!=-1||valetPhase_!=0||parkingClerk_!=-1)return;
+    for(const auto& c:characters_)if(c.state==CustomerState::RidingOut||c.state==CustomerState::RidingIn)return;
     int index=-1,slot=-1;
-    for(int i=0;i<parkingWaiting();++i){const auto* q=parkingQueue_.at(i);int candidate=freeParkingSlot(q->car);if(candidate>=0){index=i;slot=candidate;break;}}
+    for(int i=0;i<parkingWaiting();++i){const auto* q=parkingQueue_.at(i);if(!q)continue;int candidate=freeParkingSlot(q->car);if(candidate>=0){index=i;slot=candidate;break;}}
     if(index<0)return;
-    Character c;if(!parkingQueue_.popAt(index,c))return;
-    c.slot=slot;c.seat=-1;c.vehicleId=c.id;c.vehicleSpot={map::slots[slot].x,map::slots[slot].z};
-    const glm::vec2 staging{parking::queueX(c.queueIndex),parking::queueZ};
-    c.state=CustomerState::ParkingHandoff;c.position=c.target=staging+glm::vec2{0,-1.4f};c.moving=false;
-    Vehicle v;v.id=c.id;v.slot=slot;v.position=staging;v.car=c.car;vehicles_.push_back(v);
-    valetCustomer_=activeDriver_=c.id;valetQueueIndex_=c.queueIndex;valetPhase_=1;valetStage_=0;
+    Character ticket;if(!parkingQueue_.popAt(index,ticket))return;
+    auto* c=findCharacter(ticket.id);if(!c)return;
+    c->queuedVehicle=false;c->slot=slot;c->vehicleId=c->id;c->vehicleSpot={map::slots[slot].x,map::slots[slot].z};
+    const glm::vec2 staging{parking::queueX(ticket.queueIndex),parking::queueZ};
+    Vehicle v;v.id=c->id;v.slot=slot;v.position=staging;v.car=c->car;vehicles_.push_back(v);
+    valetCustomer_=activeDriver_=c->id;valetQueueIndex_=ticket.queueIndex;valetPhase_=1;valetStage_=0;
     valetWorker_.target=staging+glm::vec2{0,1.35f};valetWorker_.moving=true;
-    characters_.push_back(std::move(c));
 }
 
 void World::resetValet(){
@@ -699,8 +775,7 @@ void World::updateValet(float dt){
         v->position=target;valetWorker_.position=target;
         if(++valetStage_==5){
             v->state=VehicleState::Parked;activeDriver_=-1;valetQueueIndex_=-1;
-            c->state=CustomerState::WaitingTable;c->patience=35.f;
-            c->target={map::pay.x-1.1f*float(c->slot+1),17.8f};c->moving=true;
+            // Valet completion must not change the owner's dining state or position.
             valetPhase_=3;valetWorker_.position=slot+glm::vec2{0,1.35f};
             valetWorker_.target=parkingAttendant_;valetWorker_.moving=true;
         }
@@ -714,8 +789,8 @@ void World::updateKitchen(){
     if(closing())return;
     for(auto& c:characters_){
         if(running>=progress_.stoves())break;
-        if(c.player||c.state!=CustomerState::Seated||c.cookStarted)continue;
-        const int dish=economy_.choose(static_cast<int>(c.dish));
+        if(c.player||c.state!=CustomerState::Seated||c.cookStarted||!c.orderTaken)continue;
+        const int dish=static_cast<int>(c.dish);
         if(dish<0||!economy_.consume(dish)){
             ++economy_.today.stockLost;beginLeaving(c,true);setToast("BAHAN HABIS - PELANGGAN PULANG",2.f);continue;
         }
@@ -753,14 +828,17 @@ void World::drive(Character& c,float dt){
     // Separated vehicle lane, one entry/exit at the road, no diagonal cuts through bays.
     const glm::vec2 pointsIn[]={{22.1f,21.5f},aisle,{slot.x,aisle.y},slot};
     const glm::vec2 pointsOut[]={{slot.x,aisle.y},aisle,{22.1f,21.5f},{23.5f,21.5f}};
-    const auto target=leaving?pointsOut[c.driveStage]:pointsIn[c.driveStage];
+    const glm::vec2 stagingOut[]={{slot.x,20.75f},{22.1f,20.75f},{22.1f,21.5f},{23.5f,21.5f}};
+    const auto target=leaving?(c.slot<0?stagingOut[c.driveStage]:pointsOut[c.driveStage]):pointsIn[c.driveStage];
     auto d=target-v->position;float len=glm::length(d), step=std::min(len,4.f*dt);
     if(len>.001f){v->heading=std::atan2(d.x,d.y);v->position+=d/len*step;}
     c.position=v->position;c.heading=v->heading;c.moving=true;
     if(len<=step+.001f){v->position=target;c.position=target;if(++c.driveStage==4){
         activeDriver_=-1;
         if(leaving){c.moving=false;v->state=VehicleState::DrivingOut;}
-        else {v->state=VehicleState::Parked;c.state=CustomerState::WalkingIn;c.position=slot+glm::vec2{0,1.3f};c.target=tableSpot(tables_[c.seat].position);}
+        else {v->state=VehicleState::Parked;c.position=slot+glm::vec2{0,1.3f};c.patience=35.f;
+            const int seat=freeTable();if(seat>=0&&!closing()){c.seat=seat;tables_[seat].guestId=c.id;c.state=CustomerState::WalkingIn;c.target=tableSpot(tables_[seat].position);}
+            else {c.state=CustomerState::WaitingTable;c.waitingPoint=freeWaitingPoint();c.target=c.waitingPoint>=0?waitingPoint(c.waitingPoint):glm::vec2{map::pay.x-1.1f*float(c.slot+1),17.8f};}c.moving=true;}
     }}
 }
 
