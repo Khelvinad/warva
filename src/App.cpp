@@ -139,6 +139,9 @@ int App::run() {
             canContinue=world_.hasBusinessSave(); accumulator = 0.0;
         }
         restartDown_ = restartNow;
+        const bool saveNow = glfwGetKey(window_, GLFW_KEY_F5) == GLFW_PRESS;
+        if (saveNow && !saveDown_ && page_ == Page::Shift) world_.manualSave();
+        saveDown_ = saveNow;
         auto edge = [&](int key, bool& previous) {
             const bool down = glfwGetKey(window_, key) == GLFW_PRESS;
             const bool fired = down && !previous; previous = down; return fired;

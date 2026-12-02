@@ -37,6 +37,7 @@ private:
     bool escapeDown_ = false;
     bool restartDown_ = false;
     bool enterDown_ = false;
+    bool saveDown_ = false;
     bool animatedBackground_ = true;
     Page page_ = Page::Title;
 };

@@ -996,7 +996,7 @@ void Renderer::drawTitlePage(Page page, float time, int hovered, bool fullscreen
             centered(640,488,1.8f,cream,"AKHIR SHIFT: P / W BELI LAHAN");
             centered(640,514,1.8f,cream,"R: PERSIAPAN BESOK");
             centered(640,540,1.6f,cream,"KLIK PANEL PARKIR: ATUR KEBIJAKAN");
-            centered(640,566,1.6f,cream,"KLIK TOMBOL LAHAN SETELAH SHIFT");
+            centered(640,566,1.6f,cream,"F5: SIMPAN | KLIK TOMBOL LAHAN SETELAH SHIFT");
             board(530,633,220,48,hovered==6);centered(640,645,2.4f,cream,"KEMBALI");
         }else{
             board(480,398,320,58,false);centered(640,412,2.7f,cream,"LANJUTKAN");
@@ -1914,6 +1914,7 @@ void Renderer::drawWorldLabels(const World& world) {
             else if(c.state==CustomerState::PayingBill)label="BAYAR PESANAN";
             else if(c.state==CustomerState::WaitingTable)label="TUNGGU MEJA";
             else label="TUNGGU PARKIR";
+            if (c.specialRequest && c.state == CustomerState::Ordering) label = "ADA REQUEST!";
             const bool showFood=seated;
             const float width=textWidth(label,1.45f)+(showFood?48.f:18.f);
             const float x=std::clamp(head.x-width*.5f,8.f,kVirtualWidth-width-8.f),y=head.y-46.f;
@@ -1921,6 +1922,11 @@ void Renderer::drawWorldLabels(const World& world) {
             if (showFood) drawFoodIcon(c.dish,x+5,y+3,1.f);
             pushText(x+(showFood?36.f:9.f),y+10,1.45f,cream,label,false);
             if(c.state==CustomerState::Seated && c.cookStarted){pushRect(x+5,y+31,x+width-5,y+33,{.21f,.22f,.20f,1.f});pushRect(x+5,y+31,x+5+(width-10)*progress,y+33,{.42f,.83f,.54f,1.f});}
+            if (c.state == CustomerState::Seated || c.state == CustomerState::Ordering) {
+                const glm::vec4 moodColor = c.mood == CustomerMood::Happy ? glm::vec4{.45f,.90f,.62f,1} :
+                    c.mood == CustomerMood::Impatient ? glm::vec4{.94f,.35f,.28f,1} : gold;
+                pushCircle(x + width - 7.f, y + 7.f, 3.2f, moodColor, 8);
+            }
         }
     }
     for (int i = 0; i < static_cast<int>(world.tables().size()); ++i) {
@@ -2013,6 +2019,11 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
     pushText(921, 22, nameScale, cream, playerName, false);
     pushText(921, 46, 1.55f, gold, "LV " + std::to_string(profile.level()) + "  EXP " +
              std::to_string(profile.levelExp()) + "/" + std::to_string(PlayerProfile::expPerLevel), false);
+    if (world.combo() > 1) {
+        const std::string combo = "COMBO X" + std::to_string(world.combo());
+        pushPanel(1030, 70, 1238, 101, {.30f,.16f,.06f,.96f}, gold);
+        pushText(1052, 77, 1.65f, gold, combo, false);
+    }
 
     panel(bottom, panelFill);
     const auto button = [&](const Rect& rect, const std::string& label, bool selected) {
@@ -2040,6 +2051,9 @@ void Renderer::drawHud(const World& world, const PlayerProfile& profile) {
     } else if (world.cleaningTable() >= 0) {
         status = "PELAYAN: BERSIHKAN MEJA " + std::to_string(world.cleaningTable() + 1);
         statusColor = green;
+    } else {
+        status = world.objective();
+        statusColor = world.day() == 1 ? gold : muted;
     }
     const float statusScale = std::min(1.7f, 1.7f * 475.f / std::max(1.f, textWidth(status, 1.7f)));
     pushText(516, 678, statusScale, statusColor, status, false);

@@ -43,12 +43,14 @@ void World::restart() {
     banner_=std::string("PAGI TELAH TIBA  -  CUACA ") + progression::weatherName(weather_);
     bannerDuration_=4.0f;
     bannerTimer_=bannerDuration_;
+    previousEvent_=weather_==progression::Weather::Hujan ? progression::Event::Rain : progression::Event::None;
     if(economy_.today.day!=0&&economy_.today.day!=day_)economy_=economy_.checkpoint(true);
     economy_.startDay(day_);economy_.specialUnlocked=progress_.special();coinTarget_=progress_.target();
     characters_.clear(); tables_.clear(); props_.clear(); vehicles_.clear();
     parkingQueue_.clear(); parkingClerk_=-1; parkingPaid_=0; cookingId_=-1; resetValet();
     closingResult_=ShiftResult::Playing; closingLeft_=0.f;
     result_=ShiftResult::Playing; timeLeft_=shiftLength_; coins_=0; reputation_=kMaxReputation;
+    combo_=0; comboTimer_=0.0f;
     served_=lostCustomers_=parkingLost_=0; activeDriver_=-1; spawnTimer_=1.5f; hoveredCustomer_=servingCustomer_=-1;
     deliveryQueue_.clear(); cleaningTable_=-1; cleaningLeft_=0.f;
     nextKitchenTicket_=0; shiftPanel_=shift_ui::Panel::None;
@@ -326,7 +328,8 @@ void World::update(float dt) {
     introTimer_ += dt;
     if (bannerTimer_ > 0.0f) bannerTimer_ = std::max(0.0f, bannerTimer_ - dt);
     const int period = dayPeriodIndex();
-    if (period != previousDayPeriod_) {
+    const bool periodChanged = period != previousDayPeriod_;
+    if (periodChanged) {
         static constexpr const char* periodNames[] = {"PAGI", "SIANG", "SORE", "MALAM"};
         banner_ = std::string(periodNames[period]) + " TELAH TIBA";
         bannerDuration_ = 3.5f;
@@ -336,8 +339,22 @@ void World::update(float dt) {
     const float weatherPulse = 0.5f + 0.5f * std::sin(elapsed_ * 2.2f);
     rain_ = weather_ == progression::Weather::Hujan ? 0.78f + 0.18f * weatherPulse : 0.0f;
     heat_ = weather_ == progression::Weather::Panas ? 0.72f + 0.20f * weatherPulse : 0.0f;
+    const auto activeEvent = currentEvent();
+    if (activeEvent != previousEvent_) {
+        if (!periodChanged && activeEvent != progression::Event::None && activeEvent != progression::Event::Rain) {
+            banner_ = std::string("EVENT: ") + progression::name(activeEvent);
+            bannerDuration_ = 3.2f;
+            bannerTimer_ = bannerDuration_;
+            setToast(progression::description(activeEvent), 2.8f);
+        }
+        previousEvent_ = activeEvent;
+    }
     if (toastTimer_ > 0.0f) {
         toastTimer_ = std::max(0.0f, toastTimer_ - dt);
+    }
+    if (comboTimer_ > 0.0f) {
+        comboTimer_ = std::max(0.0f, comboTimer_ - dt);
+        if (comboTimer_ <= 0.0f) combo_ = 0;
     }
     if (parkingDialogTimer_ > 0.0f) {
         parkingDialogTimer_ = std::max(0.0f, parkingDialogTimer_ - dt);
@@ -384,6 +401,11 @@ void World::update(float dt) {
         if (customer.player) continue;
         if (customer.pedestrianLeg != 0) { updatePedestrian(customer,dt); continue; }
 
+        const auto& moodTrait = progression::trait(static_cast<int>(customer.npcStyle));
+        if (customer.patience < moodTrait.patience * .45f) customer.mood = CustomerMood::Impatient;
+        else if (customer.patience > moodTrait.patience * .78f) customer.mood = CustomerMood::Happy;
+        else customer.mood = CustomerMood::Calm;
+
         switch (customer.state) {
         case CustomerState::ParkingHandoff:
             break; // attendant is moving the vehicle; customer waits off the lane
@@ -424,6 +446,7 @@ void World::update(float dt) {
                 if(cookingId_==customer.id)cookingId_=-1;
                 customer.cookLeft = 0.0f;
                 customer.state = CustomerState::OrderReady;
+                feedback::orderReady();
             }
             break;
         }
@@ -584,7 +607,7 @@ void World::takeOrder(Character& customer) {
 
 void World::settleBill(Character& customer) {
     const int price = dishPrice(customer.dish);
-    const int tip = customer.mealTip;
+    const int tip = customer.mealTip + (customer.specialRequest && customer.satisfiedWithService ? 2 : 0);
     coins_ += price;
     economy_.sold(price, wallet_);
     economy_.today.food += tip;
@@ -598,8 +621,13 @@ void World::settleBill(Character& customer) {
     progress_.servedGuest(static_cast<int>(customer.npcStyle), customer.satisfiedWithService);
     economy_.specialUnlocked = progress_.special();
     ++served_;
+    ++combo_;
+    bestCombo_ = std::max(bestCombo_, combo_);
+    comboTimer_ = 9.0f;
+    const std::string comboText = combo_ >= 3 ? " | COMBO X" + std::to_string(combo_) : "";
     setToast(progress_.level() > oldLevel ? "LEVEL USAHA NAIK!" :
-             "BAYAR +" + std::to_string(price) + " K" + (tip ? " | TIP +" + std::to_string(tip) : ""), 2.f);
+             "BAYAR +" + std::to_string(price) + " K" + (tip ? " | TIP +" + std::to_string(tip) : "") +
+             (customer.specialRequest ? " | REQUEST BERES" : "") + comboText, 2.f);
     beginLeaving(customer, false);
 }
 
@@ -786,7 +814,11 @@ void World::spawnCustomer() {
     customer.heading = -2.35f;
     const auto& trait=progression::trait(static_cast<int>(customer.npcStyle));
     customer.patience=trait.patience+(isRegular(customer)?progress_.regularBonus():0.f);
+    customer.mood = customer.patience >= 30.f ? CustomerMood::Happy :
+                    customer.patience <= 24.f ? CustomerMood::Impatient : CustomerMood::Calm;
+    customer.specialRequest = roll % 9u == 0u;
     int preferred=roll%5!=0?trait.dish:static_cast<int>(roll%4);
+    if (customer.specialRequest) preferred = 3;
     if(currentEvent()==progression::Event::Rain&&roll%2==0)preferred=3;
     if(progress_.special()&&preferred==3&&roll%3==0)preferred=4;
     int available=economy_.choose(preferred);if(available<0)return;customer.dish=static_cast<Dish>(available);
@@ -1021,6 +1053,12 @@ float World::nextSpawnDelay() {
 void World::setToast(const std::string& message, float seconds) {
     toast_ = message;
     toastTimer_ = seconds;
+    if (message.find("GAGAL") != std::string::npos || message.find("HABIS") != std::string::npos ||
+        message.find("PULANG") != std::string::npos || message.find("SALDO") != std::string::npos)
+        feedback::warning();
+    else if (message.find("SIAP") != std::string::npos || message.find("BAYAR") != std::string::npos ||
+             message.find("BERHASIL") != std::string::npos || message.find("NAIK") != std::string::npos)
+        feedback::success();
 }
 
 std::vector<Renderable> World::renderables() const {

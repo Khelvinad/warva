@@ -7,6 +7,7 @@
 #include "Progression.h"
 #include "ParkingQueue.h"
 #include "ShiftHUD.h"
+#include "Feedback.h"
 
 #include <glm/glm.hpp>
 
@@ -48,6 +49,15 @@ enum class CustomerState {
     Mounting,  // back at the parked bike, about to ride out
     RidingOut,
 };
+
+enum class CustomerMood { Calm, Happy, Impatient };
+inline const char* customerMoodName(CustomerMood mood) {
+    switch (mood) {
+    case CustomerMood::Happy: return "SENANG";
+    case CustomerMood::Impatient: return "GELISAH";
+    default: return "TENANG";
+    }
+}
 
 inline bool sittingAtTable(CustomerState state) {
     return state == CustomerState::Ordering || state == CustomerState::Seated ||
@@ -107,6 +117,8 @@ struct Character {
     bool pedestrian=false;int pedestrianLeg=0,pedestrianSide=1,waitingPoint=-1;
     bool car = false;
     int parkingFee = 2;
+    CustomerMood mood = CustomerMood::Calm;
+    bool specialRequest = false;
 };
 
 enum class VehicleState {
@@ -201,6 +213,15 @@ public:
     float bannerDuration()const{return bannerDuration_;}
     float cookSeconds(const Character& c)const{return c.cookLeft/(progress_.cookRate()*progression::eventCookRate(currentEvent()));}
     int todayTips()const{return todayTips_;}
+    int combo()const{return combo_;}
+    int bestCombo()const{return bestCombo_;}
+    float comboTimer()const{return comboTimer_;}
+    std::string objective()const {
+        if (day_ == 1 && served_ == 0) return "TUTORIAL: AMBIL PESANAN DAN ANTAR";
+        if (dirtyTables() > 0) return "BERSIHKAN MEJA AGAR WARUNG TETAP CEPAT";
+        if (kitchenWaiting() > 0) return "PRIORITASKAN PESANAN YANG SUDAH SIAP";
+        return "KEJAR TARGET " + std::to_string(coinTarget_) + " KOIN";
+    }
     int cookingCount()const{int n=0;for(const auto& c:characters_)n+=!c.player&&c.state==CustomerState::Seated&&c.cookStarted;return n;}
     bool isRegular(const Character& c)const{return progress_.regular(static_cast<int>(c.npcStyle));}
     void openSupplier();
@@ -208,6 +229,7 @@ public:
     bool canOpenBusiness() const{return !supplierOpen_&&!managementOpen_&&economy_.availableMenus()>0;}
     void warnNoStock(){buildMessage_="STOK HABIS - BELI BAHAN DI SUPPLIER";}
     bool saveBusiness(bool nextDay=false) const;
+    void manualSave(){ if(saveBusiness()) setToast("PROGRES TERSIMPAN",1.6f); else setToast("GAGAL SIMPAN - COBA LAGI",3.0f); }
     void checkpointNextDay(){if(!saveBusiness(true))setToast("GAGAL SIMPAN - COBA R",4.f);}
     bool hasBusinessSave() const;
     bool loadBusiness();
@@ -390,6 +412,7 @@ private:
     std::string banner_;
     float bannerTimer_ = 0.0f;
     float bannerDuration_ = 0.0f;
+    progression::Event previousEvent_ = progression::Event::None;
     std::vector<Character> characters_;
     std::vector<Table> tables_;
     std::vector<Prop> props_;
@@ -412,6 +435,9 @@ private:
     float timeLeft_ = 90.0f;
     int coinTarget_ = 100;
     int coins_ = 0;
+    int combo_ = 0;
+    int bestCombo_ = 0;
+    float comboTimer_ = 0.0f;
     int reputation_ = kMaxReputation;
     int served_ = 0;
     int lostCustomers_ = 0;
