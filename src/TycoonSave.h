@@ -29,7 +29,10 @@ inline const char* layoutError(const map::Layout& layout) {
     if(!reachable(map::home,service_ui::cashier)||!reachable(service_ui::waiterIdle,map::home)||
        !reachable(service_ui::cashier,service_ui::stove)||!reachable(service_ui::stove,service_ui::pass)||
        !reachable(service_ui::pass,service_ui::cashier))return "JALUR STASIUN TERHALANG";
-    for(int i=0;i<service_ui::queueCapacity;++i)if(!reachable(map::entrance,service_ui::queue(i))||!reachable(service_ui::queue(i),service_ui::queue(0)))return "JALUR ANTRE KASIR TERHALANG";
+    const auto queue=service_ui::cashierLine(blocks);
+    for(int i=0;i<service_ui::queueCapacity;++i){
+        if(!reachable(map::entrance,queue[i])||(i>0&&!reachable(queue[i],queue[i-1])))return "JALUR ANTRE KASIR TERHALANG";
+    }
     for(auto p:layout.furniture){
         map::Point seat{p.x,p.z+.95f}, serve{p.x,p.z+1.8f};
         if(!reachable(map::entrance,seat)||!reachable(map::home,serve)||!reachable(seat,map::entrance))return "JALUR KE KURSI / PELAYAN TERHALANG";

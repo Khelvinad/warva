@@ -46,6 +46,7 @@ private:
     int environmentRevision_ = -1;
     void buildDynamic(const World& world);
     void buildDecals(const World& world);
+    void buildRain(const World& world);
 
     bool createBuffers(std::string& error);
     void upload(GLuint vao, GLuint vbo, const Mesh& mesh, GLenum usage);
@@ -68,6 +69,7 @@ private:
     Mesh staticMesh_;
     Mesh dynamicMesh_;
     Mesh decalMesh_;
+    Mesh rainMesh_;
 };
 
 } // namespace warva

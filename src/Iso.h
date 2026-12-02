@@ -8,7 +8,7 @@ namespace warva {
 constexpr float kVirtualWidth = 1280.0f;
 constexpr float kVirtualHeight = 720.0f;
 
-// Isometric tile dimensions from the technical documentation.
+// Isometric tile dimensions in virtual pixels.
 constexpr float kTileWidth = 64.0f;
 constexpr float kTileHeight = 32.0f;
 
@@ -21,7 +21,7 @@ struct ScreenPoint {
     float y = 0.0f;
 };
 
-// tileToScreen uses the formulas from 02-Technical-Documentation.md:
+// Isometric tile-to-screen projection:
 //   screenX = originX + (x - y) * tileWidth  / 2
 //   screenY = originY + (x + y) * tileHeight / 2 - elevation
 inline ScreenPoint tileToScreen(float tileX, float tileY, float elevation = 0.0f) {

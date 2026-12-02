@@ -82,6 +82,7 @@ endif()
 add_executable(warva
     src/main.cpp
     src/App.cpp
+    src/Audio.cpp
     src/Input.cpp
     src/PlayerProfile.cpp
     src/Shader.cpp

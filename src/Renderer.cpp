@@ -491,7 +491,7 @@ bool Renderer::createSceneTarget(std::string& error) {
 void Renderer::render(const World& world, const PlayerProfile& profile,
                       const Introduction& introduction, int framebufferWidth,
                       int framebufferHeight, Page page, float uiTime,
-                      int menuHover, bool fullscreen, bool animated, bool canContinue) {
+                      int menuHover, bool fullscreen, bool animated, bool canContinue, int volume) {
     if (framebufferWidth <= 0 || framebufferHeight <= 0) return;
     beginFrame();
     vertices_.clear();
@@ -537,10 +537,6 @@ void Renderer::render(const World& world, const PlayerProfile& profile,
     if (page == Page::Shift) {
         // Player is depth-tested in Scene3D, not drawn as a screen-space sprite.
 
-        // Screen-space rain drawn behind labels/HUD, not on menus.
-        if(world.rainToday()){
-            for(int i=0;i<65;++i){float x=std::fmod(float(i*173)+world.elapsed()*82.f,1280.f);float y=std::fmod(float(i*97)+world.elapsed()*270.f,720.f);pushLine(x,y,x-9,y+22,1.2f,{.70f,.84f,.94f,.32f});}
-        }
         drawWorldLabels(world);
         flushUi();
         drawHud(world, profile);
@@ -551,7 +547,7 @@ void Renderer::render(const World& world, const PlayerProfile& profile,
     } else if (page == Page::CharacterSelect) {
         drawCharacterSelect(world.playerChoice(), uiTime, animated);
     } else {
-        drawTitlePage(page, uiTime, menuHover, fullscreen, animated, canContinue);
+        drawTitlePage(page, uiTime, menuHover, fullscreen, animated, canContinue, volume);
     }
     flushUi();
 }
@@ -836,7 +832,7 @@ void Renderer::drawIntroduction(int choice, const Introduction& introduction) {
 }
 
 void Renderer::drawTitlePage(Page page, float time, int hovered, bool fullscreen,
-                             bool animated, bool canContinue) {
+                             bool animated, bool canContinue, int volume) {
     const glm::vec4 cream{1.0f,0.96f,0.77f,1};
     const glm::vec4 ink{0.12f,0.20f,0.19f,1};
     const glm::vec4 mint=ui_theme::gold;
@@ -1042,7 +1038,10 @@ void Renderer::drawTitlePage(Page page, float time, int hovered, bool fullscreen
             board(408,474,464,58,hovered==5);
             pushText(430,491,2.4f,cream,"Animasi latar",false);
             pushText(754,491,2.4f,cream,animated?"Aktif":"Mati",false);
-            centered(640,565,2.2f,cream,"Klik untuk mengubah pengaturan");
+            board(408,546,464,48,hovered==7);
+            centered(455,555,2.5f,cream,"-");
+            centered(640,555,2.5f,cream,"Volume "+std::to_string(volume)+"%");
+            centered(825,555,2.5f,cream,"+");
         }
         board(530,633,220,48,hovered==6);
         centered(640,643,2.5f,cream,"Kembali");
@@ -1805,12 +1804,14 @@ void Renderer::drawFoodIcon(Dish dish, float x, float y, float pixel) {
 void Renderer::drawWorldLabels(const World& world){
     if(world.buildActive()||world.result()!=ShiftResult::Playing||world.orderDialog()||world.cookDialog()||world.closingDecision())return;
     const auto& camera=world.camera();const float aspect=world.aspect();
+    const bool kitchenActive=world.kitchenActive(), dirty=world.dirtyTables()>0;
+    const auto visible=[&](ui_layout::Rect rect){return shift_ui::bubbleVisible(rect,world.shiftPanel(),dirty,kitchenActive);};
     auto cleaningBar=[&](const Character& c){
         if(c.id!=world.cleaningActor())return;
         const auto p=camera.project(tileToWorld(c.position,.04f),aspect);
         if(!std::isfinite(p.x)||!std::isfinite(p.y))return;
         ui_layout::Rect r{p.x-27,p.y+8,p.x+27,p.y+17};
-        if(!shift_ui::bubbleVisible(r,world.shiftPanel(),world.dirtyTables()>0))return;
+        if(!visible(r))return;
         pushRect(r.x,r.y,r.right,r.bottom,{.08f,.13f,.08f,.96f});
         pushRect(r.x+2,r.y+2,r.x+2+50*std::clamp(world.cleaningProgress(),0.f,1.f),r.bottom-2,{.45f,.94f,.50f,1.f});
     };
@@ -1825,7 +1826,7 @@ void Renderer::drawWorldLabels(const World& world){
             for(float offset:{-21.f,-51.f,0.f}){
                 const float y=h.y+offset+2.f*std::sin(world.elapsed()*5.f);
                 ui_layout::Rect r{h.x-15,y-12,h.x+15,y+17};
-                if(!shift_ui::bubbleVisible(r,world.shiftPanel(),world.dirtyTables()>0))continue;
+                if(!visible(r))continue;
                 used.push_back(r);
                 // Compact outlined diamond waypoint with a downward chevron.
                 pushDiamond(h.x,y,14,11,ui_theme::ink);
@@ -1843,7 +1844,7 @@ void Renderer::drawWorldLabels(const World& world){
         const float w=textWidth(label,f)+18.f;
         for(float dy:{-40.f,-77.f,4.f}){
             ui_layout::Rect r{h.x-w*.5f,h.y+dy,h.x+w*.5f,h.y+dy+30};
-            if(!shift_ui::bubbleVisible(r,world.shiftPanel(),world.dirtyTables()>0))continue;
+            if(!visible(r))continue;
             bool overlap=false;for(auto a:used)if(a.intersects(r))overlap=true;if(overlap)continue;
             used.push_back(r);pushPanel(r.x,r.y,r.right,r.bottom,{.31f,.13f,.09f,1},ui_theme::gold);
             pushText(r.x+9,r.y+5,f,ui_theme::cream,label,true);flushUi();break;
@@ -1857,7 +1858,7 @@ void Renderer::drawWorldLabels(const World& world){
         const float w=textWidth(label,scale)+20.f;
         for(float dy:{-34.f,-76.f,10.f}){
             ui_layout::Rect r{h.x-w*.5f,h.y+dy,h.x+w*.5f,h.y+dy+32.f};
-            if(!std::isfinite(h.x)||!std::isfinite(h.y)||!shift_ui::bubbleVisible(r,world.shiftPanel(),world.dirtyTables()>0))continue;
+            if(!std::isfinite(h.x)||!std::isfinite(h.y)||!visible(r))continue;
             bool overlap=false;for(auto a:used)if(a.intersects(r))overlap=true;
             if(overlap)continue;
             used.push_back(r);pushPanel(r.x,r.y,r.right,r.bottom,ui_theme::dark,ui_theme::good);
@@ -1875,7 +1876,7 @@ void Renderer::drawWorldLabels(const World& world){
             const float w=textWidth(parkingLine,scale)+22.f;
             for(float dy:{-40.f,-78.f}){
                 ui_layout::Rect r{h.x-w*.5f,h.y+dy,h.x+w*.5f,h.y+dy+31.f};
-                if(!shift_ui::bubbleVisible(r,world.shiftPanel(),world.dirtyTables()>0))continue;
+                if(!visible(r))continue;
                 bool overlap=false;for(auto a:used)if(a.intersects(r))overlap=true;
                 if(overlap)continue;
                 used.push_back(r);pushPanel(r.x,r.y,r.right,r.bottom,ui_theme::dark,ui_theme::gold);
@@ -1884,29 +1885,58 @@ void Renderer::drawWorldLabels(const World& world){
             }
         }
     }
-    auto icon=[&](const Character& c,float height,const glm::vec4& edge,bool progress){
+    auto icon=[&](const Character& c,float height,const glm::vec4& edge,bool progress,bool cashier=false){
         auto h=camera.project(tileToWorld(c.position,height),aspect);
         if(!std::isfinite(h.x)||!std::isfinite(h.y))return;
         // 44 x 44 virtual pixels: roughly 33 x 33 on a 950px window.
         ui_layout::Rect r{h.x-22,h.y-48,h.x+22,h.y-4};
-        if(!shift_ui::bubbleVisible(r,world.shiftPanel(),world.dirtyTables()>0))return;
+        if(!visible(r))return;
         for(auto a:used)if(a.intersects(r))return;
         used.push_back(r);
         pushRect(r.x-1,r.y-1,r.right+1,r.bottom+1,{.10f,.08f,.05f,.9f});
         pushRect(r.x,r.y,r.right,r.bottom,edge);
         pushRect(r.x+2,r.y+2,r.right-2,r.bottom-2,{.12f,.19f,.14f,.94f});
         drawFoodIcon(c.dish,r.x+4,r.y+3,1.5f);
-        if(progress){float p=std::clamp(1.f-c.cookLeft/dishCook(c.dish),0.f,1.f);pushRect(r.x+3,r.bottom-5,r.right-3,r.bottom-3,ui_theme::ink);pushRect(r.x+3,r.bottom-5,r.x+3+38*p,r.bottom-3,ui_theme::good);}
+        if(c.portions>1){
+            pushRect(r.right-22,r.y+2,r.right-2,r.y+19,ui_theme::dark);
+            pushText(r.right-20,r.y+3,14.f/std::max(1.f,uiFont_.capHeight*kFontScale),
+                     ui_theme::cream,"x"+std::to_string(c.portions),true);
+        }
+        if(progress||(cashier&&world.lesson()==World::Lesson::Off)){
+            const float ratio=progress?1.f-c.cookLeft/service::batchSeconds(dishCook(c.dish),c.portions):c.patience/world.cashierPatience(c);
+            const float fill=std::clamp(ratio,0.f,1.f);
+            const auto color=progress?ui_theme::good:fill<.25f?ui_theme::danger:ui_theme::gold;
+            pushRect(r.x+3,r.bottom-6,r.right-3,r.bottom-2,ui_theme::ink);
+            pushRect(r.x+3,r.bottom-6,r.x+3+38*fill,r.bottom-2,color);
+        }
         pushDiamond(h.x,r.bottom+3,3,3,edge);
         flushUi();
     };
     // Priority: guest at cashier, ready meals, then pending meals. No persistent text.
-    if(const auto* c=world.cashierGuest())icon(*c,2.65f,ui_theme::gold,false);
+    if(const auto* c=world.cashierGuest())icon(*c,2.65f,ui_theme::gold,false,true);
     for(const auto& c:world.characters())if(!c.player&&c.state==CustomerState::OrderReady){
         const auto* o=world.orderBook().find(c.serviceOrder);if(o&&o->stage==service::Stage::Ready)icon(c,2.40f,ui_theme::good,false);
     }
     for(const auto& c:world.characters())if(!c.player&&c.state==CustomerState::Seated&&c.orderTaken)
         icon(c,2.40f,c.cookStarted?glm::vec4{.35f,.68f,.92f,1}:ui_theme::gold,c.cookStarted);
+    if(dirty){
+        const auto& tables=world.tables();
+        for(std::size_t i=0;i<tables.size();++i){
+            const auto& table=tables[i];
+            if(table.dirty==Tableware::None||static_cast<int>(i)==world.cleaningTable())continue;
+            const auto h=camera.project(tileToWorld(table.position,1.55f),aspect);
+            if(!std::isfinite(h.x)||!std::isfinite(h.y))continue;
+            const std::string label="M"+std::to_string(i+1)+(table.dirty==Tableware::Cup?" Gelas":" Piring");
+            const float scale=15.f/std::max(1.f,uiFont_.capHeight*kFontScale);
+            const float width=textWidth(label,scale)+16.f;
+            const ui_layout::Rect r{h.x-width*.5f,h.y-26.f,h.x+width*.5f,h.y};
+            if(!visible(r)||std::any_of(used.begin(),used.end(),[&](auto a){return a.intersects(r);}))continue;
+            used.push_back(r);
+            pushPanel(r.x,r.y,r.right,r.bottom,ui_theme::dark,ui_theme::gold);
+            pushText(r.x+8,r.y+4,scale,ui_theme::cream,label,true);
+            flushUi();
+        }
+    }
 }
 
 void Renderer::drawHud(const World& world,const PlayerProfile& profile){
@@ -1938,44 +1968,62 @@ void Renderer::drawHud(const World& world,const PlayerProfile& profile){
     text(1170,127,80,16,highlight,"Lv "+std::to_string(profile.level()),true);
     bar(974,154,276,9,float(profile.levelExp())/PlayerProfile::expPerLevel,good);
     const auto selected=world.shiftPanel();const auto& progress=world.progress();const auto event=world.currentEvent();
+    const int ready=world.readyCount(), waiting=world.kitchenWaiting(), queue=world.cashierCount();
+    const bool kitchenActive=world.kitchenActive();
     panel(kitchen,selected==Panel::Kitchen||world.readyCount()>0?jade:dark,paperEdge);
-    text(24,658,128,15,cream,"Dapur "+std::to_string(world.cookingCount())+"/"+std::to_string(progress.stoves()),true);
-    text(24,679,128,15,world.readyCount()>0?good:muted,"Siap "+std::to_string(world.readyCount()),true);
+    text(24,658,128,15,cream,"Dapur",true);
+    text(24,679,128,15,ready>0?good:muted,ready>0?std::to_string(ready)+" siap saji":std::to_string(world.cookingCount())+"/"+std::to_string(progress.stoves())+" kompor",true);
     if(selected==Panel::None&&world.result()==ShiftResult::Playing){
         if(world.dirtyTables()>0){
-            panel(dirtyPanel,dark,paperEdge);
-            text(28,422,304,20,highlight,"Meja kotor: "+std::to_string(world.dirtyTables()));
-            std::string numbers;for(int i=0;i<static_cast<int>(world.tables().size());++i)if(world.tables()[i].dirty!=Tableware::None){if(!numbers.empty())numbers+="  |  ";numbers+="M"+std::to_string(i+1);}
-            text(28,450,304,18,cream,numbers);
+            const auto card=dirtyCard(kitchenActive);
+            panel(card,dark,paperEdge);
+            text(28,card.y+14,164,16,highlight,world.wipingTable()?"Sedang dibersihkan":"Meja kotor");
+            std::string numbers;for(int i=0;i<static_cast<int>(world.tables().size());++i)if(world.tables()[i].dirty!=Tableware::None){if(!numbers.empty())numbers+=" ";numbers+="M"+std::to_string(i+1);}
+            text(187,card.y+16,111,13,cream,numbers,true);
         }
-        panel(quickKitchen,dark,paperEdge);
-        text(28,498,304,19,highlight,"Dapur | Antre "+std::to_string(world.kitchenWaiting()));
-        int row=0;
-        for(const auto& o:world.orderBook().orders())if(o.stage==service::Stage::Cooking&&row<2){
-            const auto d=static_cast<Dish>(o.dish);const float y=526+36.f*row++;
-            drawFoodIcon(d,28,y,1.15f);
-            const int sec=static_cast<int>(std::ceil(o.remaining/(progress.cookRate()*progression::eventCookRate(event))));
-            text(66,y,260,18,cream,std::string(dishName(d))+"  "+std::to_string(sec)+" d");
-            bar(66,y+24,260,6,1.f-o.remaining/dishCook(d),gold);
+        if(kitchenActive){
+            panel(quickKitchen,dark,paperEdge);
+            text(28,538,266,16,highlight,"Antre dapur "+std::to_string(waiting));
+            text(174,538,120,16,ready>0?good:muted,"Siap saji "+std::to_string(ready),true);
+            int row=0;
+            for(const auto& o:world.orderBook().orders())if(o.stage==service::Stage::Cooking&&row<2){
+                const auto dish=static_cast<Dish>(o.dish);
+                const float y=565+32.f*static_cast<float>(row++);
+                drawFoodIcon(dish,28,y,1.15f);
+                const int seconds=static_cast<int>(std::ceil(o.remaining/world.kitchenRate()));
+                const std::string qty=o.portions>1?" x"+std::to_string(o.portions):"";
+                text(66,y,228,15,cream,std::string(dishName(dish))+qty+"  "+std::to_string(seconds)+" dtk");
+                bar(66,y+21,228,6,1.f-o.remaining/service::batchSeconds(dishCook(dish),o.portions),gold);
+            }
+            if(row==0){
+                const char* hint=world.playerCarry()>=0?"Antar pesanan yang dibawa":ready>0?
+                    "Ke meja saji, lalu tekan E":"Ke kompor, lalu tekan E";
+                text(28,576,266,16,cream,hint);
+            }
         }
-        if(row==0)text(28,540,304,18,cream,"Kompor kosong");
-        const int ready=world.readyCount();
-        text(28,610,248,20,ready?good:muted,"Siap ambil: "+std::to_string(ready));
-        for(const auto& o:world.orderBook().orders())if(o.stage==service::Stage::Ready&&o.seated){drawFoodIcon(static_cast<Dish>(o.dish),296,602,1.2f);break;}
     }
 
     button(parkingTab,"Parkir "+std::to_string(world.parkingUsed())+"/"+std::to_string(world.parkingCapacity()),selected==Panel::Parking?jade:dark,cream,16);
-    button(shift,event==progression::Event::None?"Shift":"Shift *",selected==Panel::Shift?jade:dark,cream,20);
+    panel(shift,selected==Panel::Shift?jade:dark,paperEdge);
+    text(329,658,110,15,cream,event==progression::Event::None?"Shift":"Shift *",true);
+    text(329,679,110,15,queue>0?highlight:muted,"Kasir "+std::to_string(queue),true);
     panel(hotbar,dark,paperEdge);panel(controls,dark,paperEdge);
     for(int i=0;i<4;++i){auto r=hotbarSlot(i);bool active=world.selectedSlot()==i;
         panel(r,active?glm::vec4{.35f,.30f,.17f,1}:glm::vec4{.17f,.15f,.11f,1},active?gold:paperEdge);
         text(r.x+8,r.y+5,20,14,active?gold:cream,std::to_string(i+1));
         if(const auto* o=world.orderBook().find(world.carrySlot(i))){
             drawFoodIcon(static_cast<Dish>(o->dish),r.x+43,r.y+3,1.55f);
-            text(r.x+6,r.y+46,r.width()-12,15,cream,"Meja "+std::to_string(o->table+1),true);
+            text(r.x+6,r.y+46,r.width()-12,15,cream,"Meja "+std::to_string(o->table+1)+
+                 (o->portions>1?"  x"+std::to_string(o->portions):""),true);
         }else text(r.x+4,r.y+25,r.width()-8,16,muted,"-",true);
     }
-    text(1042,660,212,16,cream,"E Interaksi",true);text(1042,680,212,16,cream,"1-4 Slot",true);
+    const auto action=world.interactionTarget().action;
+    const bool canInteract=action!=service_ui::Action::None;
+    const int destination=world.deliveryTable();
+    text(1042,660,212,16,canInteract?highlight:muted,canInteract?service_ui::actionLabel(action):destination>=0?
+        "Dekati meja tujuan":"WASD Bergerak",true);
+    text(1042,680,212,15,cream,destination>=0?
+        "Tujuan meja "+std::to_string(destination+1):world.carriedCount()>0?"1-4 Pilih slot":"Tab Kamera",true);
 
     if(selected!=Panel::None&&world.result()==ShiftResult::Playing){
         flushUi();panel(drawer,paper,paperEdge);button(dismiss,"X",paperButton,paperInk,20);
@@ -1983,7 +2031,15 @@ void Renderer::drawHud(const World& world,const PlayerProfile& profile){
         if(selected==Panel::Kitchen){
             text(32,294,328,24,paperInk,"Dapur");
             text(32,335,384,16,paperMuted,"Antre "+std::to_string(world.kitchenWaiting())+" | Siap "+std::to_string(world.readyCount()));
-            int n=0;for(const auto& o:world.orderBook().orders())if(o.stage==service::Stage::Cooking&&n<2){float y=362+48*n++;auto d=static_cast<Dish>(o.dish);drawFoodIcon(d,32,y,1.5f);text(80,y,330,16,paperInk,std::string(dishName(d))+"  "+std::to_string(int(std::ceil(o.remaining/(progress.cookRate()*progression::eventCookRate(event)))))+" d");bar(80,y+26,330,8,1.f-o.remaining/dishCook(d),jade);}
+            int n=0;
+            for(const auto& o:world.orderBook().orders())if(o.stage==service::Stage::Cooking&&n<2){
+                const float y=362+48*n++;
+                const auto dish=static_cast<Dish>(o.dish);
+                const std::string qty=o.portions>1?" x"+std::to_string(o.portions):"";
+                drawFoodIcon(dish,32,y,1.5f);
+                text(80,y,330,16,paperInk,std::string(dishName(dish))+qty+"  "+std::to_string(int(std::ceil(o.remaining/world.kitchenRate())))+" d");
+                bar(80,y+26,330,8,1.f-o.remaining/service::batchSeconds(dishCook(dish),o.portions),jade);
+            }
             if(n==0)line(380,"Kompor kosong");
             text(32,460,384,20,paperInk,"Stok bahan");
             for(int i=0;i<economy::count;++i){float x=32+(i%4)*96.f,y=492+(i/4)*66.f;int stock=world.inventory().stock[i];pushRect(x,y,x+88,y+62,paperButton);
@@ -1991,12 +2047,67 @@ void Renderer::drawHud(const World& world,const PlayerProfile& profile){
                 text(x+34,y+8,50,20,stock==0?clay:paperInk,std::to_string(stock),true);text(x+2,y+37,84,16,paperInk,economy::names[i],true);
             }
         }else if(selected==Panel::Parking){
-            text(32,294,328,24,paperInk,"Parkir");line(346,"Motor "+std::to_string(world.parkingMotors())+" / "+std::to_string(world.motorCapacity()));line(386,"Mobil "+std::to_string(world.parkingCars())+" / "+(world.layout().moreParking?"1":"0"));line(426,"Titipan "+std::to_string(world.parkingWaiting())+" / 3");line(466,"Pendapatan "+formatRupiah(world.parkingIncome()));line(510,std::string("Valet: ")+world.parkingWorkerStatus());button(parkingPolicy,world.parkingQueueEnabled()?"Titipan diizinkan":"Titipan ditolak",jade,cream);
+            text(32,294,328,24,paperInk,"Parkir");
+            line(346,"Motor "+std::to_string(world.parkingMotors())+" / "+std::to_string(world.motorCapacity()));
+            line(386,"Mobil "+std::to_string(world.parkingCars())+" / "+(world.layout().moreParking?"1":"0"));
+            line(426,"Antrean titip "+std::to_string(world.parkingWaiting())+" / 3");
+            line(466,"Pendapatan "+formatRupiah(world.parkingIncome()),jade);
+            line(510,std::string("Valet: ")+world.parkingWorkerStatus());
+            button(parkingPolicy,world.parkingQueueEnabled()?"Titipan diizinkan":"Titipan ditolak",jade,cream);
         }else{
-            text(32,294,328,24,paperInk,"Ringkasan shift");line(346,"Usaha Lv "+std::to_string(progress.level()));line(386,"Dilayani "+std::to_string(world.served())+" | Hilang "+std::to_string(world.lostCustomers()));line(426,"Meja kotor "+std::to_string(world.dirtyTables()));line(466,"Tip +"+std::to_string(world.todayTips())+" K");line(506,progression::name(event));line(552,"Pegawai aktif: "+std::to_string(int(world.employeeActive(0))+int(world.employeeActive(1))+int(world.employeeActive(2))));
+            text(32,294,328,24,paperInk,"Ringkasan shift");
+            line(345,"Kasir "+std::to_string(queue)+" | Meja kotor "+std::to_string(world.dirtyTables()));
+            line(381,"Dilayani "+std::to_string(world.served())+" | Pergi "+std::to_string(world.lostCustomers()));
+            line(417,"Usaha Lv "+std::to_string(progress.level())+" | Tip +"+std::to_string(world.todayTips())+" K");
+            line(453,"Pegawai aktif "+std::to_string(int(world.employeeActive(0))+int(world.employeeActive(1))+int(world.employeeActive(2))));
+            const auto current=event==progression::Event::None&&world.rainToday()?progression::Event::Rain:event;
+            pushRect(32,502,416,614,paperButton);
+            text(46,516,352,18,paperInk,progression::name(current));
+            const std::string conditions=progression::description(current);
+            if(current==progression::Event::Blackout){
+                text(46,550,352,16,paperMuted,"Kompor gas tetap menyala.");
+                text(46,576,352,16,paperMuted,"Kecepatan masak turun 40%.");
+            }else text(46,552,352,16,paperMuted,conditions);
         }
     }
-    if(world.eventNotice()>0&&world.result()==ShiftResult::Playing&&!world.closingDecision()&&!world.orderDialog()&&!world.cookDialog()){
+    const auto lesson=world.lesson();
+    if(lesson!=World::Lesson::Off&&world.result()==ShiftResult::Playing){
+        const char* title="";
+        const char* hint="";
+        switch(lesson){
+        case World::Lesson::Cashier:
+            title="Terima pesanan";hint="Dekati kasir, tekan E, lalu pilih Terima.";break;
+        case World::Lesson::Stove:
+            title="Siapkan pesanan";hint=world.cookingCount()>0?"Tunggu sampai pesanan siap di meja saji.":"Dekati kompor, tekan E, lalu pilih pesanan.";break;
+        case World::Lesson::Pickup:
+            title="Ambil pesanan";hint="Dekati meja saji, lalu tekan E.";break;
+        case World::Lesson::Deliver:
+            title="Antar pesanan";hint="Dekati meja pelanggan, lalu tekan E.";break;
+        case World::Lesson::Bill:
+            title="Tunggu pembayaran";hint="Pelanggan akan membayar setelah selesai makan.";break;
+        case World::Lesson::Clean:
+            title="Bersihkan meja";hint="Dekati meja yang kotor, lalu tekan E.";break;
+        case World::Lesson::Off: break;
+        }
+        panel({360,18,944,104},dark,paperEdge);
+        text(370,27,564,20,highlight,std::to_string(static_cast<int>(lesson))+"/6  "+title,true);
+        text(370,52,564,17,cream,hint,true);
+        text(370,77,564,14,muted,"F1 Lewati  |  Waktu shift dijeda",true);
+    }else if(world.closing()&&world.result()==ShiftResult::Playing){
+        panel({360,18,944,88},dark,paperEdge);
+        text(372,27,560,21,highlight,"Warung tutup | "+std::to_string(int(std::ceil(world.closingRemaining())))+" detik",true);
+        text(372,56,560,17,cream,"Selesaikan pesanan dan bersihkan meja.",true);
+    }else if(world.powerOut()){
+        panel({360,18,944,88},dark,paperEdge);
+        text(372,27,560,21,highlight,"Mati lampu | "+std::to_string(int(std::ceil(world.blackoutRemaining())))+" detik",true);
+        text(372,56,560,17,cream,"Kompor gas menyala. Kecepatan masak turun 40%.",true);
+    }else if(world.powerRestoredNotice()&&world.result()==ShiftResult::Playing&&!world.closingDecision()){
+        panel({360,18,944,60},dark,paperEdge);
+        text(372,29,560,20,good,"Listrik kembali. Dapur beroperasi normal.",true);
+    }else if(world.cashierTimeoutNotice()&&world.result()==ShiftResult::Playing&&!world.closingDecision()){
+        panel({360,18,944,60},dark,paperEdge);
+        text(372,29,560,18,highlight,"Pelanggan pergi karena antre terlalu lama.",true);
+    }else if(world.eventNotice()>0&&world.result()==ShiftResult::Playing&&!world.closingDecision()&&!world.orderDialog()&&!world.cookDialog()){
         const std::string message=world.overtime()?"Lembur | "+std::string(world.toastTimer()>0?world.toast():"Tamu gaib"):std::string(progression::name(world.currentEvent()));
         if(world.currentEvent()!=progression::Event::None){panel({360,18,944,60},dark,paperEdge);text(372,29,560,20,highlight,message,true);}
     }
@@ -2017,10 +2128,20 @@ void Renderer::drawHud(const World& world,const PlayerProfile& profile){
             text(344,212,592,28,paperInk,world.cashierName());
             if(const auto* guest=world.cashierGuest()){
                 drawFoodIcon(guest->dish,344,272,4.f);
-                text(464,272,466,20,paperInk,guest->npcStyle==NpcStyle::Pocong?"Mas... masih buka, kan?":guest->npcStyle==NpcStyle::Kuntilanak?"Saya pesan satu, Mas...":"Permisi, pesan satu, ya!");
-                text(464,310,466,24,paperInk,dishName(guest->dish));
-                text(464,354,466,20,paperMuted,std::to_string(dishPrice(guest->dish))+" K | "+(world.canAcceptGuest()?"Siap diterima":"Meja / bahan belum cukup"));
-                button(service_ui::accept,"E  Terima",world.canAcceptGuest()?jade:paperDisabled,world.canAcceptGuest()?cream:paperInk,22);
+                const int qty=guest->portions;
+                text(464,272,466,20,paperInk,qty>1?"Kami pesan "+std::to_string(qty)+" porsi, ya.":guest->npcStyle==NpcStyle::Pocong?"Mas... masih buka, kan?":guest->npcStyle==NpcStyle::Kuntilanak?"Saya pesan satu, Mas...":"Permisi, pesan satu, ya!");
+                text(464,310,466,24,paperInk,std::string(dishName(guest->dish))+(qty>1?" x"+std::to_string(qty):""));
+                const bool canAccept=world.canAcceptGuest();
+                const std::string status=!world.cashierStockReady()?"Bahan belum cukup":
+                    !world.cashierTableReady()?"Belum ada meja bersih":"Siap diterima";
+                text(464,354,115,20,paperInk,std::to_string(dishPrice(guest->dish)*qty)+" K");
+                text(587,356,343,17,canAccept?jade:clay,status);
+                if(lesson==World::Lesson::Off){
+                    const int patience=static_cast<int>(std::ceil(std::max(0.f,guest->patience)));
+                    text(464,390,342,16,patience<=6?clay:paperMuted,"Sisa waktu tunggu "+std::to_string(patience)+" detik");
+                    bar(765,399,160,9,guest->patience/world.cashierPatience(*guest),patience<=6?clay:jade);
+                }
+                button(service_ui::accept,"E  Terima",canAccept?jade:paperDisabled,canAccept?cream:paperMuted,22);
                 button(service_ui::reject,"Tolak pesanan",paperButton,paperInk,20);
             }else text(344,300,592,24,paperInk,"Pelanggan sudah pergi.");
             text(344,508,592,16,paperMuted,"ESC / Q: Tutup",true);
@@ -2034,24 +2155,50 @@ void Renderer::drawHud(const World& world,const PlayerProfile& profile){
                 panel(r,enabled?paperButton:paperDisabled,paperEdge);
                 drawFoodIcon(d,r.x+10,r.y+6,2.f);
                 text(r.x+74,r.y+7,362,22,paperInk,dishName(d));
-                text(r.x+74,r.y+36,362,16,paperMuted,std::to_string(world.waitingDish(i))+" tiket | "+std::to_string(int(dishCook(d)))+" detik");
-                text(r.right-162,r.y+21,148,20,enabled?jade:paperMuted,enabled?"MASAK":"TUNGGU",true);
+                const auto* next=world.orderBook().nextForDish(i);
+                const int qty=next?next->portions:1;
+                const int cookTime=int(std::ceil(service::batchSeconds(dishCook(d),qty)/world.kitchenRate()));
+                text(r.x+74,r.y+36,460,16,paperMuted,std::to_string(world.waitingDish(i))+" tiket"+
+                     (next?" | Berikut "+std::to_string(qty)+" porsi | "+std::to_string(cookTime)+" detik":""));
+                text(r.right-162,r.y+21,148,18,enabled?jade:paperMuted,enabled?"MASAK":next?"KOMPOR PENUH":"TANPA TIKET",true);
             }
-            button(service_ui::pickup,"Ke meja saji ("+std::to_string(world.readyCount())+" siap)",jade,cream,22);
+            button(service_ui::pickup,ready>0?"Tutup dan ambil di meja saji ("+std::to_string(ready)+")":"Tutup dapur",
+                   ready>0?jade:paperButton,ready>0?cream:paperInk,20);
         }
     }
 
     if(world.result()!=ShiftResult::Playing){
         flushUi();pushRect(0,0,1280,720,{.04f,.03f,.02f,.70f});const auto report=world.dailyReport();
-        const ui_layout::Rect result{260,135,1020,625};panel(result,paper,paperEdge);
-        text(280,154,720,32,paperInk,world.result()==ShiftResult::Won?"Warung berhasil!":"Target belum tercapai",true);
-        text(280,203,720,20,paperMuted,"Laporan hari "+std::to_string(world.day()),true);
-        if(world.hadOvertime())text(280,230,720,16,paperMuted,"Gaib "+std::to_string(world.ghostServed())+" | Kabur "+std::to_string(world.frightenedLost())+" | Usir "+std::to_string(world.ghostsBanished())+(world.progress().dukunInjured?" | Dukun cedera":"")+" | Lembur +"+std::to_string(world.overtimeSales())+" K",true);
-        text(300,251,330,24,paperInk,"Penjualan");text(300,291,330,32,paperInk,std::to_string(world.coins())+" / "+std::to_string(world.coinTarget())+" K");
-        text(300,340,330,20,paperInk,"Dilayani "+std::to_string(world.served()));text(300,375,330,20,paperInk,"Hilang "+std::to_string(world.lostCustomers()));
-        text(655,251,330,24,paperInk,"Laba usaha");text(655,291,330,32,report.profit()>=0?jade:clay,std::to_string(report.profit())+" K");
-        text(655,340,330,20,paperInk,"Parkir +"+std::to_string(report.parking)+" | Tip +"+std::to_string(world.todayTips()));text(655,375,330,16,paperInk,"Bahan -"+std::to_string(report.ingredients)+" | Operasi -"+std::to_string(report.overhead));
-        text(300,426,680,20,paperInk,"Saldo "+std::to_string(world.wallet())+" K | Belanja "+std::to_string(report.purchases)+" K");
+        const ui_layout::Rect result{225,108,1055,625};panel(result,paper,paperEdge);
+        text(280,123,720,16,paperMuted,"Laporan hari "+std::to_string(world.day()),true);
+        text(280,148,720,29,paperInk,world.result()==ShiftResult::Won?"Target penjualan tercapai":"Target penjualan belum tercapai",true);
+        const auto metric=[&](float x,const std::string& title,const std::string& value,const glm::vec4& color){
+            pushRect(x,189,x+247,249,paperButton);
+            text(x+10,198,227,14,paperMuted,title,true);
+            text(x+10,219,227,19,color,value,true);
+        };
+        metric(255,"Penjualan",std::to_string(world.coins())+" / "+std::to_string(world.coinTarget())+" K",paperInk);
+        metric(516,"Laba usaha",std::to_string(report.profit())+" K",report.profit()>=0?jade:clay);
+        metric(777,"Saldo tutup",std::to_string(world.shiftClosingBalance())+" K",paperInk);
+        if(world.hadOvertime())text(255,254,769,13,paperMuted,"Gaib "+std::to_string(world.ghostServed())+" | Kabur "+std::to_string(world.frightenedLost())+" | Usir "+std::to_string(world.ghostsBanished())+(world.progress().dukunInjured?" | Dukun cedera":"")+" | Lembur +"+std::to_string(world.overtimeSales())+" K",true);
+        const auto& losses=world.lossReasons();
+        const int other=std::max(0,world.lostCustomers()-losses.cashier-losses.orders-losses.stock-losses.rejected-losses.closing-world.frightenedLost());
+        auto cash=[&](float y,std::string line,const glm::vec4& color){text(255,y,380,17,color,line);};
+        auto guests=[&](float y,std::string line){text(665,y,365,17,paperInk,line);};
+        text(255,277,380,19,paperInk,"Rincian keuangan");
+        text(665,277,365,19,paperInk,"Layanan pelanggan");
+        pushLine(255,301,1024,301,1.f,paperEdge);
+        cash(308,"Saldo buka "+std::to_string(world.openingBalance())+" K",paperInk);
+        cash(331,"Tip +"+std::to_string(world.todayTips())+" | Parkir +"+std::to_string(report.parking)+" K",paperInk);
+        cash(354,"Gaji -"+std::to_string(world.shiftWages())+" | Operasi -"+std::to_string(report.overhead-world.shiftWages())+" K",paperInk);
+        cash(377,"Bahan terpakai -"+std::to_string(report.ingredients)+" K",paperInk);
+        cash(400,"Belanja sebelum buka "+std::to_string(report.purchases)+" K",paperMuted);
+        guests(308,"Dilayani "+std::to_string(world.served())+" | Pergi "+std::to_string(world.lostCustomers()));
+        guests(331,"Lama di kasir "+std::to_string(losses.cashier)+" | Pesanan telat "+std::to_string(losses.orders));
+        guests(354,"Stok kurang "+std::to_string(losses.stock)+" | Ditolak "+std::to_string(losses.rejected));
+        guests(377,"Warung tutup "+std::to_string(losses.closing)+" | Kabur "+std::to_string(world.frightenedLost()));
+        guests(400,"Batal parkir "+std::to_string(world.parkingLost())+(other>0?" | Lainnya "+std::to_string(other):""));
+        guests(423,"Meja bersih "+std::to_string(world.cleanedTables())+" | Rombongan "+std::to_string(world.servedParties()));
         button({380,465,900,492},world.layout().moreParking?"Parkir dimiliki":"P: Perluas parkir | 40 K",!world.layout().moreParking&&world.wallet()>=map::parkingPrice?jade:paperDisabled,!world.layout().moreParking&&world.wallet()>=map::parkingPrice?cream:paperInk,16);
         button({380,495,900,522},world.layout().moreDining?"Lahan dimiliki":"W: Perluas warung | 60 K",!world.layout().moreDining&&world.wallet()>=map::diningPrice?jade:paperDisabled,!world.layout().moreDining&&world.wallet()>=map::diningPrice?cream:paperInk,16);
         button({480,535,800,570},"R: Persiapan besok",jade,cream,20);text(280,584,720,16,paperInk,world.toastTimer()>0&&!world.toast().empty()?world.toast():"ESC Menu",true);

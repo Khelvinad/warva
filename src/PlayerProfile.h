@@ -22,6 +22,8 @@ struct PlayerProfile {
     void addExp(int amount);
     void load();
     void save() const;
+    static int loadVolume();
+    static void saveVolume(int volume);
 };
 
 } // namespace warva

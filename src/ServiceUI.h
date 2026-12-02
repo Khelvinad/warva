@@ -5,9 +5,36 @@ namespace warva::service_ui {
 using ui_layout::Rect;
 // Inside the work aisle; pickup is on the open end of the serving counter.
 inline constexpr map::Point cashier{3.80f,9.35f}, stove{5.75f,9.35f}, pass=map::home, waiterIdle{7.f,15.6f};
-// Only the guest at the head enters the counter; other guests wait on the plaza.
-inline constexpr map::Point queue(int i){return i==0?map::Point{4.85f,10.0f}:map::Point{7.f+1.45f*i,18.65f};}
 inline constexpr int queueCapacity=4;
+inline constexpr float queueSpacing=1.55f;
+// Default line runs from the cashier into the dining aisle.
+inline constexpr map::Point queue(int i){return {4.85f+.65f*i,10.f+1.40f*i};}
+using QueueLine=std::array<map::Point,queueCapacity>;
+inline QueueLine cashierLine(const std::vector<map::Rect>& obstacles){
+    QueueLine line{};
+    for(int i=0;i<queueCapacity;++i)line[i]=queue(i);
+    if(map::segmentClear(line.front(),line.back(),obstacles))return line;
+
+    // Follow the walkable aisle in furnished layouts that cross the default line.
+    const auto path=map::route(line.front(),map::entrance,obstacles);
+    if(path.empty())return line;
+    map::Point from=line.front();
+    float distanceToSlot=queueSpacing;
+    int slot=1;
+    for(const auto to:path){
+        const float dx=to.x-from.x,dz=to.z-from.z;
+        const float length=std::hypot(dx,dz);
+        while(slot<queueCapacity&&distanceToSlot<=length){
+            const float t=distanceToSlot/length;
+            line[slot++]={from.x+dx*t,from.z+dz*t};
+            distanceToSlot+=queueSpacing;
+        }
+        if(slot==queueCapacity)break;
+        distanceToSlot-=length;
+        from=to;
+    }
+    return line;
+}
 inline constexpr float reach=1.35f;
 // Narrow counter stations use a smaller radius than a table service point.
 inline constexpr float stationReach=.95f;
@@ -29,10 +56,10 @@ enum class Action { None, Cashier, Cook, Pickup, Deliver, Clean, Return };
 struct Interaction { Action action=Action::None; map::Point point{}; int table=-1; };
 inline const char* actionLabel(Action a){switch(a){
     case Action::Cashier:return "E: Terima pesanan";
-    case Action::Cook:return "E: Masak";
-    case Action::Pickup:return "E: Ambil makanan";
-    case Action::Deliver:return "E: Antar makanan";
-    case Action::Clean:return "E: Bersihkan";
+    case Action::Cook:return "E: Buka kompor";
+    case Action::Pickup:return "E: Ambil pesanan";
+    case Action::Deliver:return "E: Antar pesanan";
+    case Action::Clean:return "E: Bersihkan meja";
     case Action::Return:return "Q: Taruh kembali";
     default:return "";
 }}

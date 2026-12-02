@@ -28,7 +28,7 @@ public:
     void render(const World& world, const PlayerProfile& profile,
                 const Introduction& introduction, int framebufferWidth,
                 int framebufferHeight, Page page, float uiTime, int menuHover,
-                bool fullscreen, bool animated, bool canContinue);
+                bool fullscreen, bool animated, bool canContinue, int volume = 65);
 
 private:
     void drawFoodIcon(Dish dish, float x, float y, float pixel);
@@ -69,7 +69,7 @@ private:
                             float yaw, float time, bool walking);
     void drawCharacterSelect(int selected, float time, bool animated);
     void drawTitlePage(Page page, float time, int hovered, bool fullscreen,
-                       bool animated, bool canContinue);
+                       bool animated, bool canContinue, int volume);
 
     void drawTable(const World& world, const glm::vec2& foot, int variant);
     void drawCounter(const World& world, const glm::vec2& foot);

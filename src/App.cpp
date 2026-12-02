@@ -4,6 +4,7 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -65,6 +66,9 @@ int App::run() {
     input_.attach(window_);
     profile_.load();
     bool canContinue=world_.hasBusinessSave();
+    volume_ = PlayerProfile::loadVolume();
+    Audio audio;
+    unsigned lastToastRevision = world_.toastRevision();
     glfwSetWindowUserPointer(window_, this);
     glfwSetCharCallback(window_, [](GLFWwindow* window, unsigned int character) {
         static_cast<App*>(glfwGetWindowUserPointer(window))->appendNameCharacter(character);
@@ -146,13 +150,15 @@ int App::run() {
             const bool down = glfwGetKey(window_, key) == GLFW_PRESS;
             const bool fired = down && !previous; previous = down; return fired;
         };
-        static bool pDown=false,wDown=false,tabDown=false,hDown=false;
+        static bool pDown=false,wDown=false,tabDown=false,hDown=false,skipDown=false;
         const bool buyP=edge(GLFW_KEY_P,pDown), buyW=edge(GLFW_KEY_W,wDown),
-                   tab=edge(GLFW_KEY_TAB,tabDown), guide=edge(GLFW_KEY_H,hDown);
+                   tab=edge(GLFW_KEY_TAB,tabDown), guide=edge(GLFW_KEY_H,hDown),
+                   skip=edge(GLFW_KEY_F1,skipDown);
         if (page_ == Page::Shift) {
             if (buyP) world_.expand(true);
             if (buyW) world_.expand(false);
             if (tab) world_.toggleCamera();
+            if (skip) world_.skipTutorial();
         } else if (page_ == Page::Title && guide) page_ = Page::Guide;
 
         input_.beginFrame();
@@ -162,6 +168,12 @@ int App::run() {
         double frameTime = now - lastTime;
         lastTime = now;
         if (frameTime > kMaxFrameTime) frameTime = kMaxFrameTime;
+        const auto openShift = [&] {
+            world_.endBuild();
+            world_.startTutorial();
+            page_=Page::Shift;
+            accumulator=0.0;
+        };
 
         if (focused && animatedBackground_) backgroundTime += static_cast<float>(frameTime);
         if (focused) {
@@ -191,7 +203,7 @@ int App::run() {
                         if (inside(260,155,340,406)) world_.selectPlayer(0);
                         else if (inside(680,155,340,406)) world_.selectPlayer(1);
                     } else if (currentPage == Page::Build) {
-                        if(!world_.supplierOpen()&&build_ui::button(mouse.x,mouse.y,build_ui::openY)){if(world_.canOpenBusiness()){world_.endBuild();page_=Page::Shift;accumulator=0.0;}else world_.warnNoStock();}
+                        if(!world_.supplierOpen()&&build_ui::button(mouse.x,mouse.y,build_ui::openY)){if(world_.canOpenBusiness())openShift();else world_.warnNoStock();}
                     } else if (currentPage == Page::Pause) {
                         if (inside(480,398,320,58)) page_ = Page::Shift;
                         else if (inside(480,478,320,58)) page_ = Page::Title;
@@ -202,6 +214,11 @@ int App::run() {
                         else if (currentPage == Page::Settings && inside(408,393,464,58)) toggleFullscreen();
                         else if (currentPage == Page::Settings && inside(408,474,464,58))
                             animatedBackground_ = !animatedBackground_;
+                        else if (currentPage == Page::Settings && inside(408,546,464,48)) {
+                            const int step = mouse.x < 640.f ? -10 : 10;
+                            volume_ = std::clamp(volume_ + step, 0, 100);
+                            PlayerProfile::saveVolume(volume_);
+                        }
                     }
                 }
                 if(currentPage==Page::Build && page_==Page::Build)world_.buildPointer(mouse.x,mouse.y,input_.mouseDown(),clicked);
@@ -217,7 +234,7 @@ int App::run() {
                     if (enterPressed || (clicked && introduction_.buttonHovered)){advanceIntroduction();if(page_==Page::Build)canContinue=world_.hasBusinessSave();}
                 } else if (currentPage == Page::Build && enterPressed) {
                     if(world_.supplierOpen())world_.closeSupplier();
-                    else if(world_.canOpenBusiness()){world_.endBuild();page_=Page::Shift;accumulator=0.0;}else world_.warnNoStock();
+                    else if(world_.canOpenBusiness())openShift();else world_.warnNoStock();
                 } else if (currentPage == Page::Pause && enterPressed) {
                     page_ = Page::Shift;
                 } else if (page_ == Page::Title) {
@@ -250,6 +267,21 @@ int App::run() {
         }
         enterDown_ = enter;
         input_.endFrame();
+        const bool activeShift=page_==Page::Shift && world_.result()==ShiftResult::Playing;
+        const bool traffic=activeShift && std::any_of(world_.vehicles().begin(),world_.vehicles().end(),
+            [](const Vehicle& vehicle){return vehicle.state!=VehicleState::Parked;});
+        audio.pause(!focused || page_==Page::Pause);
+        if(world_.toastRevision()!=lastToastRevision){
+            lastToastRevision=world_.toastRevision();
+            if(page_==Page::Shift){
+                const auto& toast=world_.toast();
+                const auto has=[&](const char* word){return toast.find(word)!=std::string::npos;};
+                if(has("GAGAL")||has("HABIS")||has("PULANG")||has("SALDO")||has("MATI LAMPU")) audio.notify(false);
+                else if(has("BERHASIL")||has("NAIK")||has("LISTRIK KEMBALI")) audio.notify(true);
+            }
+        }
+        audio.update(activeShift&&world_.rainToday(),traffic,activeShift&&world_.cookingCount()>0,
+                     world_.cleanedTables(),world_.served(),world_.readyCount(),volume_);
 
         int framebufferWidth = 0;
         int framebufferHeight = 0;
@@ -265,11 +297,12 @@ int App::run() {
             } else if (page_ == Page::Settings) {
                 if (inside(408,393,464,58)) menuHover=4;
                 if (inside(408,474,464,58)) menuHover=5;
+                if (inside(408,546,464,48)) menuHover=7;
             }
             if (page_ != Page::Title && inside(530,633,220,48)) menuHover=6;
             renderer_.render(world_, profile_, introduction_, framebufferWidth,
                              framebufferHeight, page_, backgroundTime, menuHover,
-                             fullscreen_, animatedBackground_, canContinue);
+                             fullscreen_, animatedBackground_, canContinue, volume_);
         }
         if (capturePath && *capturePath && frames>=4 && framebufferWidth>0 && framebufferHeight>0) {
             std::vector<unsigned char> rgb(framebufferWidth*framebufferHeight*3);

@@ -43,7 +43,8 @@ struct State {
 inline bool valid(const State& s){if(s.served<0||s.served>1000000)return false;for(int v:{s.training,s.valet,s.assistant,s.secondStove,s.autoServe,s.cashier,s.chef,s.dukun,s.dukunInjured})if(v<0||v>1)return false;if((s.autoServe&&!s.assistant)||(s.dukunInjured&&!s.dukun))return false;for(int v:s.loyalty)if(v<0||v>1000)return false;return true;}
 inline bool read(std::istream& f,State& out){State s;if(!(f>>s.served>>s.training>>s.valet>>s.assistant>>s.secondStove>>s.autoServe))return false;for(int& n:s.loyalty)if(!(f>>n))return false;if(!valid(s))return false;out=s;return true;}
 inline void write(std::ostream& f,const State& s){f<<s.served<<' '<<s.training<<' '<<s.valet<<' '<<s.assistant<<' '<<s.secondStove<<' '<<s.autoServe;for(int n:s.loyalty)f<<' '<<n;f<<'\n';}
-enum class Event{None,Rain,Viral,Gas,Haunted,Rush,Royal};
+enum class Event{None,Rain,Viral,Gas,Haunted,Rush,Royal,Blackout};
+inline constexpr float blackoutStart=.84f, blackoutEnd=.92f;
 inline bool rainy(int day){return hash(static_cast<unsigned>(day)*32491u)%100u<30u;}
 inline Event event(int day,float elapsed,float length=180.f){
     const float t=elapsed/std::max(1.f,length);
@@ -51,12 +52,13 @@ inline Event event(int day,float elapsed,float length=180.f){
     if(t>=.12f&&t<.24f)return h%2?Event::Viral:Event::Royal;
     if(t>=.32f&&t<.46f)return Event::Rush;
     if(t>=.66f&&t<.78f&&hash(static_cast<unsigned>(day)*92717u+83u)%100u<30u)return Event::Gas;
+    if(day>=2&&day%3==2&&t>=blackoutStart&&t<blackoutEnd)return Event::Blackout;
     return Event::None;
 }
-inline const char* name(Event e){switch(e){case Event::Rain:return "HUJAN";case Event::Viral:return "WARUNG VIRAL";case Event::Gas:return "GAS LEMAH";case Event::Haunted:return "GANGGUAN GAIB";case Event::Rush:return "JAM RAMAI";case Event::Royal:return "PELANGGAN ROYAL";default:return "NORMAL";}}
-inline const char* description(Event e){switch(e){case Event::Rain:return "Kunjungan melambat; kopi diminati";case Event::Viral:return "Kunjungan 50% lebih sering";case Event::Gas:return "Kecepatan masak turun 25%";case Event::Haunted:return "Tamu gaib dapat membuat manusia kabur";case Event::Rush:return "Kunjungan 35% lebih sering";case Event::Royal:return "Bonus tip 2 K";default:return "Operasional normal";}}
+inline const char* name(Event e){switch(e){case Event::Rain:return "HUJAN";case Event::Viral:return "WARUNG VIRAL";case Event::Gas:return "GAS LEMAH";case Event::Haunted:return "GANGGUAN GAIB";case Event::Rush:return "JAM RAMAI";case Event::Royal:return "PELANGGAN ROYAL";case Event::Blackout:return "MATI LAMPU";default:return "NORMAL";}}
+inline const char* description(Event e){switch(e){case Event::Rain:return "Kunjungan melambat; kopi diminati";case Event::Viral:return "Kunjungan 50% lebih sering";case Event::Gas:return "Kecepatan masak turun 25%";case Event::Haunted:return "Tamu gaib dapat membuat manusia kabur";case Event::Rush:return "Kunjungan 35% lebih sering";case Event::Royal:return "Bonus tip 2 K";case Event::Blackout:return "Kompor gas tetap menyala, masak 40% lebih lambat";default:return "Operasional normal";}}
 inline float arrivalRate(Event e){return e==Event::Rain?.65f:e==Event::Viral?1.5f:e==Event::Rush?1.35f:1.f;}
-inline float eventCookRate(Event e){return e==Event::Gas?.75f:1.f;}
+inline float eventCookRate(Event e){return e==Event::Gas?.75f:e==Event::Blackout?.60f:1.f;}
 inline float daylight(float elapsed,float length,Event e){
     const float t=std::clamp(elapsed/std::max(1.f,length),0.f,1.f);
     const float keys[]={0.f,3.f/13.f,7.f/13.f,10.f/13.f,1.f};

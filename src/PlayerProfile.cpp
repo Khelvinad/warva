@@ -74,4 +74,22 @@ void PlayerProfile::save() const {
     if (file) std::filesystem::rename(temporaryPath, path, error);
 }
 
+int PlayerProfile::loadVolume() {
+    const auto path = profilePath();
+    if (path.empty()) return 65;
+    std::ifstream file(path.parent_path() / "audio-volume.txt");
+    int volume = 65;
+    return file >> volume ? std::clamp(volume, 0, 100) : 65;
+}
+
+void PlayerProfile::saveVolume(int volume) {
+    const auto path = profilePath();
+    if (path.empty()) return;
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) return;
+    std::ofstream file(path.parent_path() / "audio-volume.txt");
+    file << std::clamp(volume, 0, 100) << '\n';
+}
+
 } // namespace warva

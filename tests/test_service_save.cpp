@@ -2,6 +2,7 @@
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 namespace fs=std::filesystem;
 using namespace warva;
 static void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}

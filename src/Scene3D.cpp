@@ -23,6 +23,15 @@ const glm::vec3 kStone{0.44f, 0.38f, 0.29f};
 const glm::vec3 kMetal{0.30f, 0.31f, 0.33f};
 const glm::vec3 kWarmGlow{1.00f, 0.78f, 0.42f};
 
+float rainRandom(unsigned seed) {
+    return static_cast<float>(progression::hash(seed) & 0xFFFFu) / 65536.0f;
+}
+
+bool inside(const glm::vec2& point, const map::Rect& rect) {
+    return point.x >= rect.x0 && point.x <= rect.x1 &&
+           point.y >= rect.z0 && point.y <= rect.z1;
+}
+
 glm::vec3 rotateY(const glm::vec3& v, float yaw) {
     const float c = std::cos(yaw);
     const float s = std::sin(yaw);
@@ -601,6 +610,22 @@ void addTable(Mesh& mesh, const Table& table, const Character* guest) {
             }
         }
     }
+    const bool dirty = table.dirty!=Tableware::None;
+    const bool served = guest&&(guest->state==CustomerState::Eating||guest->state==CustomerState::PayingBill);
+    const int portions=dirty?table.dirtyPortions:served?guest->portions:0;
+    for(int i=1;i<portions;++i){
+        const float x=i==1?.35f:-.35f;
+        const bool cup=dirty?table.dirty==Tableware::Cup:isDrink(guest->dish);
+        const glm::vec3 ceramic{.89f,.82f,.65f};
+        if(cup){
+            box(x,.89f,.10f,.075f,.075f,.075f,ceramic);
+            box(x,.968f,.10f,.06f,.008f,.06f,{.25f,.12f,.07f});
+            box(x+.085f,.89f,.10f,.018f,.04f,.035f,ceramic);
+        }else{
+            box(x,.832f,.02f,.14f,.016f,.17f,ceramic);
+            box(x,.856f,.02f,.08f,.012f,.065f,dirty?glm::vec3{.35f,.22f,.12f}:glm::vec3{.77f,.52f,.25f});
+        }
+    }
 }
 
 void addPlant(Mesh& mesh, const glm::vec3& base, int variant) {
@@ -874,8 +899,19 @@ uniform vec3 uKitchenLight,uDiningLight,uParkingLight;
 uniform sampler2D uNpcAtlas;
 uniform float uDaylight;
 uniform float uDayPhase;
+uniform float uRain;
+uniform float uPower;
 
 out vec4 FragColor;
+
+float groundNoise(vec2 p) {
+    vec2 cell = floor(p);
+    vec2 f = fract(p);
+    f = f*f*(3.0-2.0*f);
+    vec4 h = fract(sin(vec4(dot(cell, vec2(71.3, 53.7))) +
+                       vec4(0.0, 71.3, 53.7, 125.0))*15637.17);
+    return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);
+}
 
 void main() {
     if (vEmissive < 0.0) {
@@ -888,6 +924,7 @@ void main() {
     float warmth=max(0.0,1.0-uDayPhase*4.0)*.22+sunset*.75;
     vec3 solar=mix(vec3(1.0,.98,.92),vec3(1.0,.60,.30),clamp(warmth,0.0,1.0));
     vec3 ambient=mix(vec3(.105,.145,.28),vec3(.70,.76,.82),sun);
+    solar=mix(solar,vec3(.53,.63,.73),uRain*.57);
     float diffuse=max(dot(n,normalize(vec3(-.45,.80,.40))),0.0);
     float band=floor(diffuse*4.0+.0001)/4.0;
     vec3 albedo=vColor;
@@ -903,12 +940,27 @@ void main() {
     float dining=1.0/(1.0+.24*dot(uDiningLight-vWorld,uDiningLight-vWorld));
     float parking=1.0/(1.0+.28*dot(uParkingLight-vWorld,uParkingLight-vWorld));
     float local=pow(1.0-sun,1.4)*(kitchen*1.65+dining*1.15+parking*.90);
-    illumination+=vec3(1.0,.76,.42)*local;
+    illumination+=vec3(1.0,.76,.42)*local*uPower;
     if(vNpcUV.x>=0.0)illumination=max(illumination,vec3(.20,.25,.37));
     vec3 shaded=mix(albedo*illumination,albedo*1.65+.08,clamp(vEmissive,0.0,1.0));
-    float fog=smoothstep(32.0,65.0,length(uEye-vWorld));
+    vec3 eyeDelta=uEye-vWorld;
+    if(uRain>0.0 && vWorld.y>0.012 && vWorld.y<0.057 && n.y>0.96 &&
+       vNpcUV.x<0.0 && vColor.g<vColor.r*1.13) {
+        vec2 p = floor(vWorld.xz*22.0)/22.0;
+        float basin = groundNoise(p*vec2(.93,1.37))*.78 + groundNoise(p*4.7)*.22;
+        float puddle = smoothstep(.60,.77,basin);
+        float grazing = 1.0-clamp(normalize(eyeDelta).y,0.0,1.0);
+        vec3 reflection = mix(vec3(.13,.18,.25),vec3(.48,.58,.64),sun);
+        shaded = mix(shaded*(1.0-.21*uRain),reflection,
+                     uRain*puddle*(.20+.28*grazing));
+        shaded += vec3(1.0,.63,.29)*local*puddle*uRain*.26;
+    }
+    float distanceToEye=length(eyeDelta);
+    float fog=smoothstep(32.0,65.0,distanceToEye);
     vec3 haze=mix(vec3(.075,.10,.18),vec3(.46,.52,.57),sun);
-    FragColor=vec4(mix(shaded,haze,fog*.22),vAlpha);
+    haze=mix(haze,mix(vec3(.10,.15,.23),vec3(.40,.48,.54),sun),uRain);
+    float rainHaze=smoothstep(14.0,51.0,distanceToEye)*.46*uRain;
+    FragColor=vec4(mix(shaded,haze,max(fog*.22,rainHaze)),vAlpha);
 
 }
 )GLSL";
@@ -929,6 +981,7 @@ in vec2 vUV;
 out vec4 FragColor;
 uniform float uDaylight;
 uniform float uDayPhase;
+uniform float uRain;
 
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -957,6 +1010,9 @@ void main() {
     color=mix(color,evening,smoothstep(.49,.68,uDayPhase));
     color=mix(color,night,smoothstep(.68,.81,uDayPhase));
     if(uDaylight<.8&&uDayPhase<.65)color*=.88;
+    vec3 overcast=mix(vec3(.37,.45,.52),vec3(.19,.26,.34),t);
+    overcast*=mix(.34,1.0,clamp(uDaylight,0.0,1.0));
+    color=mix(color,overcast,uRain*.92);
     FragColor = vec4(color, 1.0);
 }
 )GLSL";
@@ -1192,7 +1248,7 @@ void Scene3D::buildEnvironment(const World& world) {
     // Empty serving dishes are visible even before the first order.
     for(float x:{5.61f,6.08f})box(x,.96f,9.89f,.15f,.025f,.14f,cream);
     // Delineate the work aisle and guest queue with subtle floor inlays.
-    for(int i=0;i<service_ui::queueCapacity;++i){auto q=service_ui::queue(i);
+    for(const auto q:world.cashierLine()){
         for(float d:{-.34f,.34f}){box(q.x+d,.051f,q.z,.018f,.004f,.34f,{.74f,.62f,.39f});box(q.x,.051f,q.z+d,.34f,.004f,.018f,{.74f,.62f,.39f});}}
 
     // Front posts give the room a recognizable pavilion silhouette; no roof over tables.
@@ -1314,7 +1370,29 @@ void Scene3D::buildDynamic(const World& world) {
                 default:break;
             }
             addVoxelNpc(dynamicMesh_,model,count,tileToWorld(character.position,.36f),character.heading,0,false,true,false,false);
-        }else addCharacter(dynamicMesh_,world,character);
+        }else{
+            addCharacter(dynamicMesh_,world,character);
+            for(int i=1;i<character.portions;++i){
+                Character companion;
+                companion.id=-1;
+                companion.npcStyle=i==1?NpcStyle::Mahasiswa:NpcStyle::AnakSkena;
+                if(companion.npcStyle==character.npcStyle)companion.npcStyle=NpcStyle::IbuHijab;
+                companion.heading=character.heading;
+                companion.moving=character.moving;
+                companion.state=sittingAtTable(character.state)?CustomerState::Seated:CustomerState::WalkingIn;
+                companion.walkPhase=character.walkPhase+i*1.2f;
+                if(sittingAtTable(character.state)&&character.seat>=0){
+                    const float side=i==1?1.f:-1.f;
+                    companion.position=world.tables()[character.seat].position+glm::vec2{side*.95f,0.f};
+                    companion.heading=-side*1.5707963f;
+                }else{
+                    const glm::vec2 forward{std::sin(character.heading),std::cos(character.heading)};
+                    const glm::vec2 across{forward.y,-forward.x};
+                    companion.position=character.position-forward*(.8f+.52f*(i-1))+across*(i==1?.42f:-.30f);
+                }
+                addCharacter(dynamicMesh_,world,companion);
+            }
+        }
     }
 
     if(world.buildActive()){
@@ -1355,12 +1433,15 @@ void Scene3D::buildDynamic(const World& world) {
                 addBox(dynamicMesh_,base+glm::vec3{0,.25f,0},{.08f,.10f,.08f},{1.f,.77f,.31f},1.f,1.f);
             }
         }
-        // Ready dishes on the pass, with one visible plate per available slot (up to two).
+        // Each waiting ticket has its own stack on the pass.
         int displayed=0;
         for(const auto& o:world.orderBook().orders())if(o.stage==service::Stage::Ready&&displayed<2){
             float x=5.61f+.47f*displayed++;auto p=tileToWorld({x,9.89f},1.015f);
-            addBox(dynamicMesh_,p,{.15f,.035f,.14f},{.95f,.88f,.72f});
-            addBox(dynamicMesh_,p+glm::vec3{0,.06f,0},{.105f,.045f,.105f},{.79f,.51f,.25f});
+            for(int i=0;i<o.portions;++i){
+                const auto plate=p+glm::vec3{0,.06f*i,0};
+                addBox(dynamicMesh_,plate,{.15f,.026f,.14f},{.95f,.88f,.72f});
+            }
+            addBox(dynamicMesh_,p+glm::vec3{0,.06f*o.portions,0},{.105f,.045f,.105f},{.79f,.51f,.25f});
         }
         // Burner glow and soft moving steam only for the number of active burners.
         for(int i=0;i<world.cookingCount()&&i<2;++i){float x=5.31f+.61f*i;
@@ -1368,7 +1449,13 @@ void Scene3D::buildDynamic(const World& world) {
             for(int j=0;j<3;++j){float t=std::fmod(world.elapsed()*.9f+j/3.f,1.f);
                 addBox(dynamicMesh_,tileToWorld({x+.06f*std::sin(t*6.28f),8.73f},1.43f+t*.48f),{.037f,.045f,.037f},{.78f,.81f,.76f},.30f*(1.f-t));}
         }
-        if(world.readyCount()>0)addBox(dynamicMesh_,tileToWorld({5.9f,10.08f},.95f),{.49f,.025f,.025f},{.35f,.95f,.37f},1.f,1.f);
+        if(world.readyCount()>0&&!world.powerOut())addBox(dynamicMesh_,tileToWorld({5.9f,10.08f},.95f),{.49f,.025f,.025f},{.35f,.95f,.37f},1.f,1.f);
+        for(auto p:{map::Point{5.2f,8.6f},map::Point{2.6f,16.02f},map::Point{11.95f,16.02f}}){
+            const auto light=tileToWorld({p.x,p.z},2.63f);
+            addBox(dynamicMesh_,light,{.19f,.045f,.16f},{.34f,.27f,.17f});
+            addBox(dynamicMesh_,light-glm::vec3{0,.073f,0},{.12f,.035f,.10f},
+                   world.powerOut()?glm::vec3{.35f,.32f,.26f}:glm::vec3{.98f,.79f,.43f},1.f,world.powerOut()?0.f:.88f);
+        }
 
         // Plates travel with workers, not with the destination table.
         auto carry=[&](const Character& w){if(world.orderBook().carriedBy(w.id)<0)return;auto p=tileToWorld(w.position,1.15f);p+=glm::vec3{std::sin(w.heading)*.56f,-.16f,std::cos(w.heading)*.56f};addBox(dynamicMesh_,p,{.28f,.035f,.28f},{.95f,.88f,.72f});addBox(dynamicMesh_,p+glm::vec3{0,.055f,0},{.15f,.04f,.15f},{.72f,.44f,.20f});};
@@ -1432,10 +1519,79 @@ void Scene3D::buildDecals(const World& world) {
     }
 }
 
+void Scene3D::buildRain(const World& world) {
+    rainMesh_.clear();
+    const float time = world.animationTime();
+    const glm::vec2 wind{.18f + .06f * std::sin(time * .73f), -.085f};
+    const glm::vec3 color{.70f, .83f, .93f};
+    const glm::vec3 eye = world.camera().eye;
+    const auto& layout = world.layout();
+
+    // Each streak and its impact share one landing point and one clock. The
+    // renderer samples them without consuming the gameplay random sequence.
+    for (unsigned i = 0; i < 1350; ++i) {
+        const unsigned seed = (i + 1u) * 179u;
+        const float speed = 11.f + 6.f * rainRandom(seed + 1u);
+        const float fallTime = 10.f / speed;
+        const float duration = fallTime + .29f;
+        const float clock = time + duration * rainRandom(seed + 2u);
+        const auto cycle = static_cast<unsigned>(clock / duration);
+        const float age = clock - static_cast<float>(cycle) * duration;
+        const unsigned landingSeed = seed ^ (cycle * 991u);
+        const glm::vec2 tile{-12.f + 48.f * rainRandom(landingSeed + 3u),
+                              -8.f + 46.f * rainRandom(landingSeed + 4u)};
+
+        float surface = .025f;
+        bool hardSurface = true;
+        if (inside(tile, map::booth)) {
+            surface = 1.48f;
+            hardSurface = false;
+        } else if (inside(tile, map::parking) || (layout.moreParking && inside(tile, map::parkingExtra)) ||
+                   (tile.x >= 16.9f && tile.x <= 23.f && tile.y >= 9.f && tile.y < 20.f) ||
+                   (tile.y >= map::road.z0 && tile.y <= map::road.z1)) {
+            surface = .055f;
+        } else {
+            hardSurface = inside(tile, map::dining) || (layout.moreDining && inside(tile, map::diningExtra)) ||
+                          inside(tile, {5.f, 16.5f, 15.1f, 19.45f}) ||
+                          inside(tile, {12.5f, 11.5f, 15.f, 16.5f});
+        }
+        const glm::vec3 impact = tileToWorld(tile, surface);
+        if (age < fallTime) {
+            const float height = (fallTime - age) * speed;
+            const float length = .26f + .46f * rainRandom(seed + 5u);
+            const glm::vec3 tilt{-wind.x, 1.f, -wind.y};
+            const glm::vec3 head = impact + tilt * height;
+            const glm::vec3 tail = head + tilt * length;
+            const glm::vec3 side = glm::normalize(glm::cross(tilt, eye - head)) *
+                                   (.017f + .009f * rainRandom(seed + 6u));
+            const float opacity = .24f + .29f * rainRandom(seed + 7u);
+            rainMesh_.vertices.push_back({head - side, {0, 1, 0}, color, opacity * .75f, -1.f});
+            rainMesh_.vertices.push_back({head + side, {0, 1, 0}, color, opacity, -1.f});
+            rainMesh_.vertices.push_back({tail, {0, 1, 0}, color, 0.f, -1.f});
+        } else if (hardSurface && i % 4u == 0u) {
+            const float splash = (age - fallTime) / .29f;
+            const float fade = 1.f - splash;
+            const float radius = .05f + splash * .19f;
+            addRingY(rainMesh_, impact, radius - .023f, radius, 9, color, .38f * fade);
+            if (splash < .6f) {
+                const float lift = .22f * splash * (1.f - splash) * 4.f;
+                const glm::vec3 a = impact + glm::vec3{-.12f * splash, lift, .13f * splash};
+                const glm::vec3 b = impact + glm::vec3{ .16f * splash, lift * .72f, -.08f * splash};
+                const glm::vec3 tip{0.f, .052f * fade, 0.f};
+                const glm::vec3 width{.022f, 0.f, 0.f};
+                pushTri(rainMesh_, a - width, a + width, a + tip, {0,1,0}, color, .65f * fade, -1.f);
+                pushTri(rainMesh_, b - width, b + width, b + tip, {0,1,0}, color, .65f * fade, -1.f);
+            }
+        }
+    }
+}
+
 void Scene3D::render(const World& world, float aspect) {
     const Camera& camera = world.camera();
     const glm::mat4 viewProjection =
         camera.projection(aspect) * camera.view();
+    const bool raining = !world.buildActive() && world.rainToday();
+    const float rain = raining ? .83f + .17f * std::sin(world.animationTime() * .43f) : 0.f;
 
     if(environmentRevision_!=world.layoutRevision()){
         buildEnvironment(world);upload(staticVao_,staticVbo_,staticMesh_,GL_STATIC_DRAW);
@@ -1455,6 +1611,7 @@ void Scene3D::render(const World& world, float aspect) {
     skyShader_.use();
     glUniform1f(skyShader_.uniformLocation("uDaylight"),world.daylight());
     glUniform1f(skyShader_.uniformLocation("uDayPhase"),world.dayPhase());
+    glUniform1f(skyShader_.uniformLocation("uRain"), rain);
     glBindVertexArray(staticVao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
@@ -1466,6 +1623,8 @@ void Scene3D::render(const World& world, float aspect) {
     litShader_.use();
     glUniform1f(litShader_.uniformLocation("uDaylight"),world.daylight());
     glUniform1f(litShader_.uniformLocation("uDayPhase"),world.dayPhase());
+    glUniform1f(litShader_.uniformLocation("uRain"), rain);
+    glUniform1f(litShader_.uniformLocation("uPower"),world.powerOut()?0.f:1.f);
     const auto kitchenLight=tileToWorld({5.2f,9.2f},2.45f),diningLight=tileToWorld({8.5f,13.2f},2.7f),parkingLight=tileToWorld({16.f,17.f},2.6f);
     glUniform3fv(litShader_.uniformLocation("uKitchenLight"),1,glm::value_ptr(kitchenLight));
     glUniform3fv(litShader_.uniformLocation("uDiningLight"),1,glm::value_ptr(diningLight));
@@ -1489,6 +1648,13 @@ void Scene3D::render(const World& world, float aspect) {
         Mesh player;addPlayable(player,world,world.characters().front());
         upload(litVao_,litVbo_,player,GL_DYNAMIC_DRAW);
         glBindTexture(GL_TEXTURE_2D,playerAtlas_);drawMesh(litVao_,player.vertices.size());
+    }
+    if (raining) {
+        buildRain(world);
+        upload(decalVao_, decalVbo_, rainMesh_, GL_STREAM_DRAW);
+        glDepthMask(GL_FALSE);
+        drawMesh(decalVao_, rainMesh_.vertices.size());
+        glDepthMask(GL_TRUE);
     }
     glBindTexture(GL_TEXTURE_2D, 0);
 

@@ -79,6 +79,7 @@ inline float dishCook(Dish d){switch(d){case Dish::NasiGoreng:return 4.f;case Di
 
 struct Character {
     Dish dish=Dish::NasiGoreng;
+    int portions=1;
     int id = 0;
     NpcStyle npcStyle = NpcStyle::Legacy;
     int variant = 0; // 0 = player/staff, 3 = customer
@@ -99,6 +100,7 @@ struct Character {
     float orderOrBillLeft = 0.0f;
     int kitchenTicket = -1;
     int serviceOrder=-1;
+    bool cashierWaitStarted=false;
     bool fearPulse=false;
     bool dukunChallenged=false;
     float scaredUntil=0.f;
@@ -152,6 +154,7 @@ struct Table {
     int guestId = -1;         // character id, -1 when free
     Tableware dirty = Tableware::None;
     float dirtiedAt = 0.0f;
+    int dirtyPortions = 0;
 };
 
 enum class PropKind {
@@ -188,6 +191,8 @@ struct Renderable {
 
 class World {
 public:
+    enum class Lesson { Off, Cashier, Stove, Pickup, Deliver, Bill, Clean };
+    struct Losses { int cashier = 0, orders = 0, stock = 0, rejected = 0, closing = 0; };
     World();
     int playerChoice() const { return playerChoice_; }
     void selectPlayer(int choice) { playerChoice_ = choice == 1 ? 1 : 0; }
@@ -198,11 +203,23 @@ public:
     void newGame();
     const economy::State& inventory() const{return economy_;}
     economy::Report dailyReport() const{return economy_.report();}
+    const Losses& lossReasons() const { return lossReasons_; }
+    int openingBalance() const { return openingBalance_; }
+    int shiftClosingBalance() const { return result_ == ShiftResult::Playing ? wallet_ : closingBalance_; }
+    int shiftWages() const { return wages_; }
+    int cleanedTables() const { return cleanedTables_; }
+    int servedParties() const { return servedParties_; }
+    float closingRemaining() const { return closing() ? std::max(0.f,closingLeft_) : 0.f; }
+    void startTutorial();
+    void skipTutorial();
+    Lesson lesson() const;
     bool supplierOpen() const{return supplierOpen_||managementOpen_;}
     bool managementOpen()const{return managementOpen_;}
     const progression::State& progress()const{return progress_;}
     const service::OrderBook& orderBook()const{return orders_;}
+    const service_ui::QueueLine& cashierLine()const{return cashierLine_;}
     const Character* cashierGuest()const;
+    bool cashierTimeoutNotice()const{return cashierTimeoutNotice_>0.f;}
     const char* cashierName()const;
     const char* interactionHint()const;
     service_ui::Interaction interactionTarget()const;
@@ -221,9 +238,13 @@ public:
     bool deliveryInRange()const;
     int visibleCarry()const{if(playerCarry()>=0)return playerCarry();for(int i=0;i<4;++i)if(carrySlot(i)>=0)return carrySlot(i);return -1;}
     bool canAcceptGuest()const;
+    bool cashierStockReady()const;
+    bool cashierTableReady()const{return freeTable()>=0;}
     int readyCount()const;
+    bool kitchenActive()const{return kitchenWaiting()>0||cookingCount()>0||readyCount()>0;}
     int waitingDish(int d)const{return orders_.waitingCount(d);}
     int cashierCount()const{return static_cast<int>(cashierQueue_.size());}
+    float cashierPatience(const Character& customer)const;
     bool closingDecision()const{return night_.phase==night::Phase::Decision;}
     bool overtime()const{return night_.phase==night::Phase::Overtime;}
     bool hadOvertime()const{return night_.extended;}
@@ -236,6 +257,10 @@ public:
         if(buildActive_||closing()||closingDecision()||result_!=ShiftResult::Playing)return progression::Event::None;
         return overtime()?progression::Event::Haunted:progression::event(day_,elapsed_,shiftLength_);
     }
+    bool powerOut()const{return currentEvent()==progression::Event::Blackout;}
+    float blackoutRemaining()const{return powerOut()?std::max(0.f,shiftLength_*progression::blackoutEnd-elapsed_):0.f;}
+    bool powerRestoredNotice()const{return powerRestoredNotice_>0.f;}
+    float kitchenRate()const{return progress_.cookRate()*progression::eventCookRate(currentEvent());}
     int clockMinutes()const{return buildActive_?night::opening:night_.minutes(elapsed_,shiftLength_);}
     float daylight()const{return night::sun(clockMinutes())*(!buildActive_&&rainToday()?.83f:1.f);}
     float dayPhase()const{return std::clamp(float(clockMinutes()-480)/780.f,0.f,1.f);}
@@ -303,6 +328,7 @@ public:
     int gridWidth() const { return gridWidth_; }
     int gridHeight() const { return gridHeight_; }
     float elapsed() const { return elapsed_; }
+    float animationTime() const { return animationTime_ > elapsed_ ? animationTime_ : elapsed_; }
 
     bool hoverValid() const { return hoverValid_; }
     bool hoverBlocked() const { return hoverBlocked_; }
@@ -335,8 +361,10 @@ public:
     int hoveredCustomer() const { return hoveredCustomer_; }
     int servingCustomer() const { return servingCustomer_; }
     int cleaningTable() const { return cleaningTable_; }
-    bool wipingTable() const { return cleaningTable_ >= 0 && cleaningLeft_ < kCleanSeconds; }
-    float cleaningProgress() const { return 1.f - cleaningLeft_ / kCleanSeconds; }
+    bool wipingTable() const { return cleaningTable_ >= 0; }
+    float cleaningProgress() const {
+        return wipingTable() ? 1.f-cleaningLeft_/service::batchSeconds(kCleanSeconds,std::max(1,tables_[cleaningTable_].dirtyPortions)) : 0.f;
+    }
     int dirtyTables() const;
     bool deliveryQueued(int customerId) const;
     bool staffReturning() const;
@@ -345,6 +373,7 @@ public:
 
     const std::string& toast() const { return toast_; }
     float toastTimer() const { return toastTimer_; }
+    unsigned toastRevision() const { return toastRevision_; }
 
     // Parking attendant: customers say "MAS 2 RIBU MAS" here on their way out.
     const glm::vec2& parkingAttendant() const { return valetWorker_.position; }
@@ -367,6 +396,8 @@ private:
     friend struct WorldMergeTest;
     service::OrderBook orders_;
     std::deque<int> cashierQueue_;
+    service_ui::QueueLine cashierLine_{};
+    float cashierTimeoutNotice_=0.f;
     std::array<Character,3> employees_{};
     std::array<bool,3> employeeActive_{};
     int serviceModal_=0,dialogGuest_=-1;
@@ -389,6 +420,7 @@ private:
     int cleanWorker_=-1;
     void joinCashier(Character& c);
     void refreshCashier();
+    void updateCashierQueue(Character& customer,float dt);
     void rejectCashier();
     bool acceptCashier();
     bool startDish(int dish);
@@ -422,6 +454,7 @@ private:
     void finishServe();
     void takeOrder(Character& customer);
     void settleBill(Character& customer);
+    void markTableDirty(const Character& customer);
     void updateStaff(float dt);
     void beginLeaving(Character& customer, bool angry);
     bool moveCharacter(Character& character, float speed, float dt);
@@ -497,6 +530,15 @@ private:
     int reputation_ = kMaxReputation;
     int served_ = 0;
     int lostCustomers_ = 0;
+    Losses lossReasons_;
+    int openingBalance_ = 0;
+    int closingBalance_ = 0;
+    int wages_ = 0;
+    int cleanedTables_ = 0;
+    int servedParties_ = 0;
+    bool partySpawned_ = false;
+    float powerRestoredNotice_ = 0.f;
+    int tutorialGuest_ = -1;
     float spawnTimer_ = 1.2f;
     int hoveredCustomer_ = -1;
     int servingCustomer_ = -1;
@@ -512,7 +554,8 @@ private:
     ParkingSpeech parkingSpeech_{};
     std::string toast_;
     float toastTimer_ = 0.0f;
-    float introTimer_ = 0.0f;
+    unsigned toastRevision_ = 0;
+    float animationTime_ = 0.0f;
 
     std::mt19937 rng_{20240501u};
     int nextId_ = 0;

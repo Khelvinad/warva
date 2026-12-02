@@ -73,6 +73,24 @@ int main(){try{
     require(book.cancel(ids[0])&&book.carriedBy(8,0)<0&&book.carriedBy(8,3)==ids[3],"cancel frees correct slot");
     book.cancelUnserved();require(book.drained(),"clear remaining slots");
 
+    require(book.reset(),"party reset");
+    inv=economy::State{};inv.specialUnlocked=true;inv.stock={0,0,0,0,0,3,5};cash=100;
+    require(book.request(90,4,inv,0)<0&&book.request(90,4,inv,4)<0,"invalid party sizes");
+    const int party=book.request(90,4,inv,3);
+    require(!book.accept(party,0,inv)&&book.reserved()[6]==0,"cannot reserve a partial party order");
+    inv.stock[6]=6;
+    require(book.accept(party,0,inv)&&book.reserved()[5]==3&&book.reserved()[6]==6,"party reserves every portion");
+    require(!book.canAccept(3,inv),"single ticket cannot use a party reservation");
+    require(book.startCook(4,3,1,inv)==party&&inv.stock[5]==0&&inv.stock[6]==0&&inv.today.ingredients==12,
+            "batch consumes exact ingredients once");
+    book.tick(3);
+    require(book.find(party)->stage==Stage::Cooking,"batch takes longer than a single portion");
+    book.tick(3);
+    require(book.seat(party,90,0)&&book.pickup(party,1)&&book.deliver(party,1,90,0),"party uses one table and tray");
+    require(book.finishEating(party)&&book.settle(party,14,inv,cash)&&!book.settle(party,14,inv,cash),
+            "party pays exactly once");
+    require(inv.today.food==42&&inv.today.overhead==3&&cash==139,"party bill and costs scale with portions");
+
     // V4.4 unpaid departures and deterministic night scheduler.
     for(int stage=0;stage<=7;++stage){
         service::OrderBook b;economy::State e;e.stock.fill(20);int wallet=100;
@@ -106,9 +124,11 @@ int main(){try{
     for(unsigned r=0;r<100;++r){require(night::ghostRoll(r,0,0)==(r<75),"ghost probability");require(!night::ghostRoll(r,2,0)&&!night::ghostRoll(r,0,6),"ghost caps");require(night::scared(r,3)==(r<55)&&!night::scared(r,4),"fear radius");}
 
     require(night::normalDuration==180.f&&night::duration==60.f&&night::closingGrace==20.f,"timing");
-    require(shift_ui::blocks(20,505,shift_ui::Panel::None),"quick kitchen click exclusion");
+    require(shift_ui::blocks(20,550,shift_ui::Panel::None),"quick kitchen click exclusion");
     require(!shift_ui::blocks(700,590,shift_ui::Panel::None),"no invisible prompt hitbox");
-    require(!shift_ui::bubbleVisible({20,505,50,535},shift_ui::Panel::None),"quick kitchen bubble exclusion");
+    require(!shift_ui::bubbleVisible({20,550,50,580},shift_ui::Panel::None),"quick kitchen bubble exclusion");
+    require(!shift_ui::blocks(20,550,shift_ui::Panel::None,false,false)&&
+            shift_ui::bubbleVisible({20,550,50,580},shift_ui::Panel::None,false,false),"idle kitchen leaves map visible");
     require(shift_ui::bubbleVisible({680,582,710,612},shift_ui::Panel::None),"old prompt region available");
     const map::Point center{8,12};std::vector<map::Rect> obstacles{{7.4f,11.4f,8.6f,12.6f}};
     for(int i=0;i<360;++i){float a=i*3.14159265f/180.f;
@@ -121,9 +141,11 @@ int main(){try{
     require(!service_ui::tableDeliveryReach({NAN,12},center,obstacles),"reject invalid coordinate");
     for(int n:{0,8,20,40,70}){progression::State p;p.served=n;require(p.target()==60+10*(p.level()-1),"new target scaling");}
 
-    require(!shift_ui::blocks(30,430,shift_ui::Panel::None,false),"hidden dirty panel does not block input");
-    require(shift_ui::blocks(30,430,shift_ui::Panel::None,true),"visible dirty panel blocks input");
-    require(!shift_ui::bubbleVisible({30,430,60,450},shift_ui::Panel::None,true),"dirty panel excludes bubbles");
+    require(!shift_ui::blocks(30,490,shift_ui::Panel::None,false),"hidden dirty panel does not block input");
+    require(shift_ui::blocks(30,490,shift_ui::Panel::None,true),"visible dirty panel blocks input");
+    require(!shift_ui::bubbleVisible({30,490,60,510},shift_ui::Panel::None,true),"dirty panel excludes bubbles");
+    require(shift_ui::blocks(30,610,shift_ui::Panel::None,true,false)&&
+            !shift_ui::blocks(30,490,shift_ui::Panel::None,true,false),"dirty card moves to footer when kitchen is idle");
     int viral=0,royal=0,gas=0,rain=0;
     for(int day=1;day<=10000;++day){
         require(night::ghostStyle(17,day,0)!=night::ghostStyle(17,day,1),"first two ghost types differ");

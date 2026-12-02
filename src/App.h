@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Input.h"
+#include "Audio.h"
 #include "Renderer.h"
 #include "World.h"
 
@@ -39,6 +40,7 @@ private:
     bool enterDown_ = false;
     bool saveDown_ = false;
     bool animatedBackground_ = true;
+    int volume_ = 65;
     Page page_ = Page::Title;
 };
 
