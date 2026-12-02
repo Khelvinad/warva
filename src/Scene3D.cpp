@@ -816,7 +816,8 @@ void main() {
     if (vNpcUV.x >= 0.0) {
         vec3 texel = texture(uNpcAtlas, vNpcUV).rgb;
         float diffuse = max(dot(n, normalize(vec3(-0.35,0.65,0.68))),0.0);
-        float light = 0.78 + 0.22*floor(clamp(diffuse,0.0,1.0)*3.0+0.0001)/3.0;
+        float light = 0.92 + 0.28*clamp(uDaylight,0.0,1.0)*
+            floor(clamp(diffuse,0.0,1.0)*3.0+0.0001)/3.0;
         vec3 tint=mix(vec3(.38,.53,.90),vec3(1.0),uDaylight);
         tint=mix(tint,vec3(1.0,.73,.48),.24*max(0.0,1.0-abs(uDayPhase-.65)*5.0));
         FragColor=vec4(texel*light*tint,1.0);
@@ -831,6 +832,10 @@ void main() {
     vec3 groundAmbient = vec3(0.55, 0.48, 0.39);
     vec3 ambient = mix(groundAmbient, skyAmbient,
                        clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    // The previous shader only changed hue. This explicit energy curve makes
+    // dawn visibly bright and lets the lamps take over after sunset.
+    float daylightEnergy = mix(0.68, 1.22, clamp(uDaylight, 0.0, 1.0));
+    ambient *= daylightEnergy;
     float band = floor(diff * 4.0 + 0.0001) / 4.0;
     // Broad pixel clusters in world coordinates; no shimmer from camera motion.
     vec3 an = abs(n);
@@ -839,13 +844,14 @@ void main() {
     vec2 cell = floor(surface * 8.0);
     float h = fract(sin(dot(cell,vec2(12.9898,78.233))) * 43758.5453);
     float grain = h < .10 ? .92 : (h > .93 ? 1.055 : 1.0);
-    vec3 lit = vColor * grain * (ambient + vec3(.49,.44,.36)*band);
+    vec3 lit = vColor * grain * (ambient + vec3(.49,.44,.36)*band*daylightEnergy);
 
     vec3 lampPos = vec3(-6.8, 2.8, -2.9);
     vec3 lampDelta = lampPos - vWorld;
     float lampDist = max(length(lampDelta), 0.001);
     float falloff = 1.0 / (1.0 + 0.20 * lampDist * lampDist);
-    lit += vColor * vec3(1.0, 0.50, 0.20) * falloff * 0.75 *
+    float lampEnergy = mix(1.42, 0.38, clamp(uDaylight, 0.0, 1.0));
+    lit += vColor * vec3(1.0, 0.50, 0.20) * falloff * lampEnergy *
            max(dot(n, lampDelta / lampDist), 0.0);
 
     float rim = pow(1.0 - max(dot(n, toEye), 0.0), 3.0);

@@ -69,7 +69,10 @@ inline float eventCookRate(Event e){return e==Event::Gas?.5f:1.f;}
 inline float daylight(float elapsed,float length){
     const float t=std::clamp(elapsed/std::max(1.f,length),0.f,1.f);
     const float keys[]={0.f,3.f/13.f,7.f/13.f,10.f/13.f,1.f};
-    const float values[]={.78f,1.f,.94f,.23f,.16f};
+    // Morning must read as daylight, not as a washed-out night. The curve
+    // deliberately keeps a strong floor at dawn and reserves the deep blue
+    // values for the final night segment.
+    const float values[]={1.05f,1.16f,1.04f,.52f,.22f};
     float d=values[4];for(int i=0;i<4;++i)if(t<=keys[i+1]){float a=(t-keys[i])/(keys[i+1]-keys[i]);a=a*a*(3.f-2.f*a);d=values[i]+(values[i+1]-values[i])*a;break;}
     return d;
 }
