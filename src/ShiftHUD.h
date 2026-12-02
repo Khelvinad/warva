@@ -1,21 +1,16 @@
 #pragma once
-
+#include "UiLayout.h"
 namespace warva::shift_ui {
+using ui_layout::Rect;
 enum class Panel { None, Kitchen, Parking, Shift };
-
-struct Rect {
-    float x, y, right, bottom;
-    bool contains(float px, float py) const {
-        return px >= x && px <= right && py >= y && py <= bottom;
-    }
-};
-
-inline constexpr Rect top{16, 14, 1264, 68};
-inline constexpr Rect bottom{16, 660, 1264, 706};
-inline constexpr Rect kitchen{26, 667, 184, 699};
-inline constexpr Rect parkingTab{194, 667, 352, 699};
-inline constexpr Rect shift{362, 667, 496, 699};
-inline constexpr Rect drawer{16, 465, 340, 650};
-inline constexpr Rect dismiss{296, 473, 330, 502};
-inline constexpr Rect parkingPolicy{28, 608, 328, 638};
-} // namespace warva::shift_ui
+inline constexpr Rect sales{16,16,344,120},clock{960,16,1264,112},profileCard{960,120,1264,176};
+inline constexpr Rect kitchen{16,652,160,704},parkingTab{168,652,312,704},shift{320,652,448,704},prompt{464,652,1016,704},controls{1032,652,1264,704};
+inline constexpr Rect hotbar{464,622,1016,704}, quickKitchen{16,488,344,640};
+inline constexpr Rect dirtyPanel{16,414,344,478};
+inline constexpr Rect hotbarSlot(int i){return {472+134.f*i,630,598+134.f*i,696};}
+inline constexpr Rect drawer{16,280,432,640},dismiss{376,292,416,332},parkingPolicy{32,576,416,624};
+inline constexpr Rect occupied[]={sales,clock,profileCard,kitchen,parkingTab,shift,hotbar,controls};
+inline bool blocks(float x,float y,Panel p,bool dirty=false){if(dirty&&p==Panel::None&&dirtyPanel.contains(x,y))return true;for(auto r:occupied)if(r.contains(x,y))return true;return p==Panel::None?quickKitchen.contains(x,y):drawer.contains(x,y);}
+inline Rect orderBubble(float x,float y){return {x-42,y-85,x+42,y-5};}
+inline bool bubbleVisible(Rect r,Panel p,bool dirty=false){if(dirty&&p==Panel::None&&dirtyPanel.intersects(r))return false;if(r.x<0||r.y<0||r.right>1280||r.bottom>720)return false;for(auto a:occupied)if(a.intersects(r))return false;return p==Panel::None?!quickKitchen.intersects(r):!drawer.intersects(r);}
+}

@@ -1,4 +1,5 @@
 #pragma once
+#include "ParkingSpeech.h"
 
 #include "Camera.h"
 #include "Iso.h"
@@ -7,6 +8,9 @@
 #include "Progression.h"
 #include "ParkingQueue.h"
 #include "ShiftHUD.h"
+#include "ServiceOrders.h"
+#include "NightShift.h"
+#include "ServiceUI.h"
 
 #include <glm/glm.hpp>
 
@@ -36,6 +40,7 @@ enum class ShiftResult {
 
 enum class CustomerState {
     ParkingHandoff, // customer waits while attendant parks the vehicle
+    CashierQueue, // customer waits before receiving a clean table
     WaitingTable,
     RidingIn,  // motorcycle drives in from the street; rider still on it
     WalkingIn,
@@ -84,6 +89,10 @@ struct Character {
     float eatLeft = 0.0f;
     float orderOrBillLeft = 0.0f;
     int kitchenTicket = -1;
+    int serviceOrder=-1;
+    bool fearPulse=false;
+    bool dukunChallenged=false;
+    float scaredUntil=0.f;
     int mealTip = 0;
     bool autoDelivered = false;
     bool satisfiedWithService = false;
@@ -182,17 +191,58 @@ public:
     bool supplierOpen() const{return supplierOpen_||managementOpen_;}
     bool managementOpen()const{return managementOpen_;}
     const progression::State& progress()const{return progress_;}
-    progression::Event currentEvent()const{return !buildActive_&&!closing()&&result_==ShiftResult::Playing?progression::event(day_,elapsed_):progression::Event::None;}
-    float daylight()const{return buildActive_?.8f:progression::daylight(elapsed_,shiftLength_,currentEvent());}
-    float dayPhase()const{return buildActive_?0.f:std::clamp(elapsed_/std::max(1.f,shiftLength_),0.f,1.f);}
-    int clockMinutes()const{return 8*60+static_cast<int>(dayPhase()*13*60);}
+    const service::OrderBook& orderBook()const{return orders_;}
+    const Character* cashierGuest()const;
+    const char* cashierName()const;
+    const char* interactionHint()const;
+    service_ui::Interaction interactionTarget()const;
+    bool orderDialog()const{return serviceModal_==1;}
+    bool closeServiceModal(){if(closingDecision())return true;if(!serviceModal_)return false;serviceModal_=0;dialogGuest_=-1;return true;}
+    bool cookDialog()const{return serviceModal_==2;}
+    bool hiringOpen()const{return hiringOpen_;}
+    bool employeeOwned(int i)const{return i==0?progress_.cashier:i==1?progress_.chef:progress_.assistant;}
+    bool employeeActive(int i)const{return i>=0&&i<3&&employeeActive_[i];}
+    const std::array<Character,3>& employees()const{return employees_;}
+    int selectedSlot()const{return selectedSlot_;}
+    int carrySlot(int i)const{return characters_.empty()||i<0||i>=4?-1:orders_.carriedBy(characters_.front().id,i);}
+    int playerCarry()const{return carrySlot(selectedSlot_);}
+    int carriedCount()const{int n=0;for(int i=0;i<4;++i)n+=carrySlot(i)>=0;return n;}
+    int deliveryTable()const;
+    bool deliveryInRange()const;
+    int visibleCarry()const{if(playerCarry()>=0)return playerCarry();for(int i=0;i<4;++i)if(carrySlot(i)>=0)return carrySlot(i);return -1;}
+    bool canAcceptGuest()const;
+    int readyCount()const;
+    int waitingDish(int d)const{return orders_.waitingCount(d);}
+    int cashierCount()const{return static_cast<int>(cashierQueue_.size());}
+    bool closingDecision()const{return night_.phase==night::Phase::Decision;}
+    bool overtime()const{return night_.phase==night::Phase::Overtime;}
+    bool hadOvertime()const{return night_.extended;}
+    float eventNotice()const{return eventNotice_;}
+    bool rainToday()const{return progression::rainy(day_);}
+    int frightenedLost()const{return frightenedLost_;}
+    int ghostServed()const{return ghostServed_;}
+    int overtimeSales()const{return hadOvertime()?std::max(0,coins_-overtimeBase_):0;}
+    progression::Event currentEvent()const{
+        if(buildActive_||closing()||closingDecision()||result_!=ShiftResult::Playing)return progression::Event::None;
+        return overtime()?progression::Event::Haunted:progression::event(day_,elapsed_,shiftLength_);
+    }
+    int clockMinutes()const{return buildActive_?night::opening:night_.minutes(elapsed_,shiftLength_);}
+    float daylight()const{return night::sun(clockMinutes())*(!buildActive_&&rainToday()?.83f:1.f);}
+    float dayPhase()const{return std::clamp(float(clockMinutes()-480)/780.f,0.f,1.f);}
+    int cleaningActor()const{return wipingTable()?cleanWorker_:-1;}
+    bool dukunActive()const{return overtime()&&dukunOnDuty_;}
+    const Character& dukunActor()const{return dukunActor_;}
+    float duelProgress()const{return dukunDuelLeft_>0?1.f-dukunDuelLeft_/2.2f:0.f;}
+    bool dukunFighting()const{return dukunActive()&&dukunDuelLeft_>0.f;}
+    int ghostsBanished()const{return ghostsBanished_;}
+    bool cleaningReach(const Character& worker,int table)const;
     const char* dayPeriod()const{int h=clockMinutes()/60;return h<11?"PAGI":h<15?"SIANG":h<18?"SORE":"MALAM";}
     float cookSeconds(const Character& c)const{return c.cookLeft/(progress_.cookRate()*progression::eventCookRate(currentEvent()));}
     int todayTips()const{return todayTips_;}
-    int cookingCount()const{int n=0;for(const auto& c:characters_)n+=!c.player&&c.state==CustomerState::Seated&&c.cookStarted;return n;}
+    int cookingCount()const{return orders_.cookingCount();}
     bool isRegular(const Character& c)const{return progress_.regular(static_cast<int>(c.npcStyle));}
     void openSupplier();
-    void closeSupplier(){supplierOpen_=false;managementOpen_=false;buildMessage_="PERSIAPAN WARUNG";}
+    void closeSupplier(){supplierOpen_=false;managementOpen_=false;hiringOpen_=false;buildMessage_="PERSIAPAN WARUNG";}
     bool canOpenBusiness() const{return !supplierOpen_&&!managementOpen_&&economy_.availableMenus()>0;}
     void warnNoStock(){buildMessage_="STOK HABIS - BELI BAHAN DI SUPPLIER";}
     bool saveBusiness(bool nextDay=false) const;
@@ -232,7 +282,7 @@ public:
     void update(float dt);
 
     const Camera& camera() const { return camera_; }
-    float aspect() const { return kVirtualWidth / kVirtualHeight; }
+    float aspect() const { return camera_.viewportAspect(); }
 
     const std::vector<Character>& characters() const { return characters_; }
     const std::vector<Table>& tables() const { return tables_; }
@@ -294,8 +344,9 @@ public:
     const char* parkingWorkerStatus()const{return valetPhase_==1?"AMBIL KENDARAAN":valetPhase_==2?"MEMARKIR":valetPhase_==3?"KEMBALI KE POS":parkingClerk_>=0?"LAYANI BAYAR":"SIAGA";}
     int queuedSpot(int i)const{auto* c=parkingQueue_.at(static_cast<std::size_t>(i));return c?c->queueIndex:i;}
     const Character* cookingOrder()const{return cookingId_>=0?findCharacter(cookingId_):nullptr;}
-    int kitchenWaiting()const{int n=0;for(const auto& c:characters_)if(!c.player&&c.state==CustomerState::Seated&&c.orderTaken&&!c.cookStarted)++n;return n;}
+    int kitchenWaiting()const{int n=0;for(int i=0;i<economy_.menuCount();++i)n+=orders_.waitingCount(i);return n;}
     float parkingDialogTimer() const { return parkingDialogTimer_; }
+    const char* parkingSpeech() const { return parkingSpeech_.text(); }
 
     // Returns drawables sorted by foot screen Y, then layer, then id. Kept for
     // the legacy 2D pass; the 3D scene sorts with the depth buffer instead.
@@ -303,6 +354,43 @@ public:
 
 private:
     friend struct WorldMergeTest;
+    service::OrderBook orders_;
+    std::deque<int> cashierQueue_;
+    std::array<Character,3> employees_{};
+    std::array<bool,3> employeeActive_{};
+    int serviceModal_=0,dialogGuest_=-1;
+    bool hiringOpen_=false,employeesStarted_=false;
+    glm::vec2 manualAxis_{0.f};bool manualSprint_=false;
+    int selectedSlot_=0;
+    night::Shift night_{};
+    int frightenedLost_=0,ghostServed_=0,ghostArrivals_=0,overtimeBase_=0;
+    progression::Event lastEvent_=progression::Event::None;
+    float eventNotice_=0.f;
+    void chooseClosing(bool extend);
+    void updateFear();
+    Character dukunActor_{};
+    bool dukunOnDuty_=false;
+    int dukunTarget_=-1,dukunPatrol_=0,ghostsBanished_=0;
+    float dukunDuelLeft_=0.f;
+    void startDukun();
+    void updateDukun(float dt);
+    void manageDukun();
+    int cleanWorker_=-1;
+    void joinCashier(Character& c);
+    void refreshCashier();
+    void rejectCashier();
+    bool acceptCashier();
+    bool startDish(int dish);
+    int readyOrder()const;
+    bool deliverOrder(Character& worker,int id);
+    bool nearStation(const Character& worker,map::Point p)const;
+    void interact();
+    void movePlayer(float dt);
+    void startEmployees();
+    void updateEmployees(float dt);
+    bool startClean(Character& worker,int table);
+    void advanceClean(Character& worker,float dt);
+    void hire(int role);
     static constexpr int kMaxReputation = 3;
     static constexpr int kOrderValue = 20;
     static constexpr float kCleanSeconds = 1.05f;
@@ -388,7 +476,7 @@ private:
     ShiftResult closingResult_ = ShiftResult::Playing;
     float closingLeft_ = 0.0f;
     void beginClosing(ShiftResult result);
-    float shiftLength_ = 120.0f;
+    float shiftLength_ = night::normalDuration;
     float timeLeft_ = 90.0f;
     int coinTarget_ = 100;
     int coins_ = 0;
@@ -407,6 +495,7 @@ private:
     glm::vec2 entrance_{map::entrance.x,map::entrance.z};
     glm::vec2 parkingAttendant_{map::attendant.x,map::attendant.z};
     float parkingDialogTimer_ = 0.0f;
+    ParkingSpeech parkingSpeech_{};
     std::string toast_;
     float toastTimer_ = 0.0f;
     float introTimer_ = 0.0f;

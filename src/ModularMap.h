@@ -17,7 +17,11 @@ constexpr Rect road{0,20,24,24};
 constexpr Point home{7.1f,9.3f}, entrance{13.7f,21.5f}, attendant{15.6f,17.6f}, pay{15.6f,18.6f};
 constexpr std::array<Point,5> tables{{{9.8f,10.5f},{4.5f,12.3f},{9,13.6f},{5.2f,4.6f},{9.5f,4.6f}}};
 constexpr std::array<Point,4> slots{{{17.3f,11},{20.1f,11},{17.3f,5},{20.1f,5}}};
+// V4 service bar: keep the old footprint reserved for furniture saves.
 constexpr Rect counter{2.5f,8.45f,6.4f,10.1f};
+constexpr Rect kitchenBench{2.5f,8.45f,6.4f,9.0f};
+constexpr Rect cashierDesk{2.5f,9.70f,4.30f,10.1f};
+constexpr Rect servingBench{5.40f,9.70f,6.40f,10.1f};
 constexpr Rect booth{15.2f,15.2f,16.8f,16.6f};
 constexpr int parkingPrice=40, diningPrice=60;
 struct Layout {
@@ -34,7 +38,7 @@ struct Layout {
                 {2,16.3f,5,16.5f},{11.7f,16.3f,12.5f,16.5f}};
     }
     std::vector<Rect> obstacles() const {
-        auto out=walls(); out.push_back(counter);out.push_back(booth);
+        auto out=walls(); out.push_back(kitchenBench);out.push_back(cashierDesk);out.push_back(servingBench);out.push_back(booth);
         // Decorative posts and planters have real collision footprints.
         out.push_back({2.35f,15.8f,2.85f,16.25f});
         out.push_back({11.75f,15.8f,12.15f,16.25f});

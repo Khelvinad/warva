@@ -2,6 +2,7 @@
 
 #include "Camera.h"
 #include "NpcModels.h"
+#include "CharacterModels.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -319,7 +320,7 @@ Look lookFor(int color, bool staff) {
 // WARVA NPC Wave 1: textured, depth-tested geometry in world space.
 void addVoxelNpc(Mesh& mesh, const npc::Face* faces, std::size_t count,
                  glm::vec3 base, float yaw, float phase, bool moving,
-                 bool seated, bool ghost, bool attendant, bool floating = false) {
+                 bool seated, bool ghost, bool attendant, bool floating = false, bool carrying = false) {
     constexpr float scale = 0.93f; // WARVA visual V1: NPC visibility
     if (floating) base.y += 0.12f + 0.055f * std::sin(phase);
     else if (ghost) base.y += moving ? 0.08f + 0.19f * std::abs(std::sin(phase)) : 0.04f;
@@ -335,6 +336,7 @@ void addVoxelNpc(Mesh& mesh, const npc::Face* faces, std::size_t count,
                 if (seated) angle = leg ? -1.45f : -0.22f;
                 else if (moving) angle = std::sin(phase) * 0.32f *
                     ((f.part == 1 || f.part == 4) ? 1.0f : -1.0f);
+                if(carrying&&!leg&&!seated)angle=-.95f;
                 if (attendant && f.part == 4) angle = -0.75f + 0.35f * std::sin(phase);
                 const float y = v.y-pivot, z = v.z;
                 v.y = pivot + y*std::cos(angle)-z*std::sin(angle);
@@ -350,6 +352,73 @@ void addVoxelNpc(Mesh& mesh, const npc::Face* faces, std::size_t count,
         for (int j = 0; j < 3; ++j)
             mesh.vertices.push_back({p[j], n, glm::vec3(1.0f), 1.0f, 0.0f,
                                      {f.uv[2*j], f.uv[2*j+1]}});
+    }
+}
+
+// Real character mesh: same original Bapak/Emak atlas, now in world space.
+void addPlayable(Mesh& mesh,const World& world,const Character& actor){
+    const auto* model=world.playerChoice()==0?bapakModel:emakModel;
+    const std::size_t count=world.playerChoice()==0?sizeof(bapakModel)/sizeof(ModelFace):sizeof(emakModel)/sizeof(ModelFace);
+    const auto* meal=world.orderBook().find(world.visibleCarry());
+    const bool carrying=meal!=nullptr;
+    const float wave=actor.moving?std::sin(actor.walkPhase):0.f;
+    const float bob=actor.moving?.035f*std::abs(std::sin(actor.walkPhase)):.008f*std::sin(world.elapsed()*2.4f);
+    constexpr float scale=.76f;
+    const auto base=tileToWorld(actor.position,.025f);
+    for(std::size_t i=0;i<count;++i){const auto& f=model[i];glm::vec3 p[3];
+        for(int j=0;j<3;++j){glm::vec3 v{f.p[j*3],f.p[j*3+1],f.p[j*3+2]};
+            if(f.part){const bool leg=f.part<=2;const float pivot=leg?.30f:1.30f;
+                const float sign=(f.part==1||f.part==4)?1.f:-1.f;
+                const float angle=leg?.56f*wave*sign:carrying?-1.05f:.40f*wave*sign;
+                const float y=v.y-pivot,z=v.z;
+                v.y=pivot+y*std::cos(angle)-z*std::sin(angle);v.z=y*std::sin(angle)+z*std::cos(angle);
+                if(!leg)v.y+=bob;
+            }else if(v.y>1.f)v.y+=bob;
+            // Feet must not go below the ground plane during a stride.
+            v.y=std::max(0.f,v.y);
+            p[j]=base+rotateY(v*scale,actor.heading);
+        }
+        auto n=glm::cross(p[1]-p[0],p[2]-p[0]);float len=glm::length(n);if(len<1e-8f)continue;n=n/len;
+        for(int j=0;j<3;++j)mesh.vertices.push_back({p[j],n,{1.f,1.f,1.f},1.f,0.f,{f.uv[j*2],f.uv[j*2+1]}});
+    }
+    if(meal){
+        auto part=[&](glm::vec3 p,glm::vec3 h,glm::vec3 c){p.y+=bob;addRotatedBox(mesh,base,p*scale,h*scale,actor.heading,c);};
+        // Both hands hold the tray in front of the torso. Selected meal is visible.
+        part({0,1.05f,.67f},{.58f,.035f,.30f},{.51f,.33f,.18f});
+        const bool drink=meal->dish==3||meal->dish==4;
+        if(drink){part({0,1.16f,.67f},{.13f,.095f,.13f},{.92f,.85f,.67f});part({0,1.26f,.67f},{.105f,.012f,.105f},{.30f,.17f,.09f});}
+        else{part({0,1.11f,.67f},{.24f,.025f,.22f},{.96f,.91f,.76f});part({0,1.17f,.67f},{.16f,.04f,.15f},meal->dish==2?glm::vec3{.51f,.26f,.12f}:glm::vec3{.79f,.57f,.26f});}
+    }
+}
+
+// WARVA V4.8: identical textured NPC mesh pipeline, custom staff geometry.
+void addStaffRole(Mesh& mesh,const World& world,const Character& w,int role){
+    const npc::Face* model=npc::staff_cashier;std::size_t count=sizeof(npc::staff_cashier)/sizeof(npc::Face);
+    if(role==1){model=npc::staff_chef;count=sizeof(npc::staff_chef)/sizeof(npc::Face);}
+    else if(role==2){model=npc::staff_waiter;count=sizeof(npc::staff_waiter)/sizeof(npc::Face);}
+    else if(role==3){model=npc::staff_dukun;count=sizeof(npc::staff_dukun)/sizeof(npc::Face);}
+    const bool shaman=role==3,duel=shaman&&world.dukunFighting();
+    const bool carry=role==2&&world.orderBook().carriedBy(w.id)>=0;
+    const bool clean=role==2&&world.cleaningActor()==w.id;
+    const bool cook=role==1&&!w.moving&&world.cookingCount()>0;
+    const float phase=w.moving?w.walkPhase:world.elapsed()*(duel?15.f:clean?10.f:7.f);
+    const float bob=w.moving?.022f*std::abs(std::sin(phase)):.009f*std::sin(world.elapsed()*2.5f);
+    auto base=tileToWorld(w.position,.025f+bob);
+    // Existing arm animation supports both hands carrying and one working arm.
+    addVoxelNpc(mesh,model,count,base,w.heading,phase,w.moving,false,false,duel||cook||clean,false,carry||shaman);
+    auto part=[&](glm::vec3 p,glm::vec3 h,glm::vec3 c,float e=0.f){addRotatedBox(mesh,base,p,h,w.heading,c,1.f,e);};
+    if(shaman){
+        // Wooden staff and gold binding, kept in hand during patrol and ritual.
+        part({-.30f,.82f,.42f},{.038f,.78f,.038f},{.36f,.23f,.13f});
+        part({-.30f,1.53f,.42f},{.057f,.055f,.057f},{.71f,.53f,.25f});
+        if(duel)part({-.30f,1.62f+.04f*std::sin(phase),.42f},{.055f,.07f,.055f},{1.f,.76f,.28f},1.f);
+    }else if(carry){
+        // Existing dish rendering places food on top; this is the wooden tray.
+        part({0,.92f,.56f},{.31f,.025f,.30f},{.49f,.30f,.16f});
+    }else if(clean&&!w.moving){
+        part({.28f,.85f,.40f+.035f*std::sin(phase)},{.09f,.025f,.06f},{.66f,.79f,.56f});
+    }else if(cook){
+        part({.27f,.90f,.38f+.035f*std::sin(phase)},{.025f,.025f,.18f},{.55f,.35f,.19f});
     }
 }
 
@@ -376,7 +445,7 @@ void addCharacter(Mesh& mesh, const World& world, const Character& character) {
         }
         addVoxelNpc(mesh, model, count, base, character.heading,
                     floating ? world.elapsed()*3.0f : character.walkPhase,
-                    character.moving, seated, ghost, false, floating);
+                    character.moving, seated, ghost, false, floating, world.orderBook().carriedBy(character.id)>=0);
         // Keep the existing ready-order indicator and all service state logic.
         if (character.state == CustomerState::OrderReady) {
             const float bob = 0.08f + std::sin(world.elapsed()*4.5f +
@@ -801,6 +870,7 @@ in float vEmissive;
 in vec2 vNpcUV;
 
 uniform vec3 uEye;
+uniform vec3 uKitchenLight,uDiningLight,uParkingLight;
 uniform sampler2D uNpcAtlas;
 uniform float uDaylight;
 uniform float uDayPhase;
@@ -812,55 +882,34 @@ void main() {
         FragColor = vec4(vColor, vAlpha);
         return;
     }
-    vec3 n = normalize(vNormal);
-    if (vNpcUV.x >= 0.0) {
-        vec3 texel = texture(uNpcAtlas, vNpcUV).rgb;
-        float diffuse = max(dot(n, normalize(vec3(-0.35,0.65,0.68))),0.0);
-        float light = 0.78 + 0.22*floor(clamp(diffuse,0.0,1.0)*3.0+0.0001)/3.0;
-        vec3 tint=mix(vec3(.38,.53,.90),vec3(1.0),uDaylight);
-        tint=mix(tint,vec3(1.0,.73,.48),.24*max(0.0,1.0-abs(uDayPhase-.65)*5.0));
-        FragColor=vec4(texel*light*tint,1.0);
-        return;
+    vec3 n=normalize(vNormal);
+    float sun=clamp(uDaylight,0.0,1.0);
+    float sunset=max(0.0,1.0-abs(uDayPhase-.66)*7.0);
+    float warmth=max(0.0,1.0-uDayPhase*4.0)*.22+sunset*.75;
+    vec3 solar=mix(vec3(1.0,.98,.92),vec3(1.0,.60,.30),clamp(warmth,0.0,1.0));
+    vec3 ambient=mix(vec3(.105,.145,.28),vec3(.70,.76,.82),sun);
+    float diffuse=max(dot(n,normalize(vec3(-.45,.80,.40))),0.0);
+    float band=floor(diffuse*4.0+.0001)/4.0;
+    vec3 albedo=vColor;
+    if(vNpcUV.x>=0.0)albedo=texture(uNpcAtlas,vNpcUV).rgb;
+    else{
+        vec3 an=abs(n);vec2 surface=an.y>=max(an.x,an.z)?vWorld.xz:(an.x>=an.z?vWorld.zy:vWorld.xy);
+        float h=fract(sin(dot(floor(surface*8.0),vec2(12.9898,78.233)))*43758.5453);
+        albedo*=h<.10?.94:h>.93?1.045:1.0;
     }
-    vec3 toEye = normalize(uEye - vWorld);
-    vec3 sunDir = normalize(vec3(-0.45, 0.80, 0.40));
-    float diff = max(dot(n, sunDir), 0.0);
+    vec3 illumination=ambient*(.80+.20*clamp(n.y*.5+.5,0.0,1.0))+solar*sun*(.20+.40*band);
+    // Coordinate uniforms follow actual map positions; light is localized, not a full-scene tint.
+    float kitchen=1.0/(1.0+.23*dot(uKitchenLight-vWorld,uKitchenLight-vWorld));
+    float dining=1.0/(1.0+.24*dot(uDiningLight-vWorld,uDiningLight-vWorld));
+    float parking=1.0/(1.0+.28*dot(uParkingLight-vWorld,uParkingLight-vWorld));
+    float local=pow(1.0-sun,1.4)*(kitchen*1.65+dining*1.15+parking*.90);
+    illumination+=vec3(1.0,.76,.42)*local;
+    if(vNpcUV.x>=0.0)illumination=max(illumination,vec3(.20,.25,.37));
+    vec3 shaded=mix(albedo*illumination,albedo*1.65+.08,clamp(vEmissive,0.0,1.0));
+    float fog=smoothstep(32.0,65.0,length(uEye-vWorld));
+    vec3 haze=mix(vec3(.075,.10,.18),vec3(.46,.52,.57),sun);
+    FragColor=vec4(mix(shaded,haze,fog*.22),vAlpha);
 
-    // WARVA visual V1: brighter, quantized environmental light.
-    vec3 skyAmbient = vec3(0.62, 0.68, 0.78);
-    vec3 groundAmbient = vec3(0.55, 0.48, 0.39);
-    vec3 ambient = mix(groundAmbient, skyAmbient,
-                       clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    float band = floor(diff * 4.0 + 0.0001) / 4.0;
-    // Broad pixel clusters in world coordinates; no shimmer from camera motion.
-    vec3 an = abs(n);
-    vec2 surface = an.y >= max(an.x,an.z) ? vWorld.xz :
-                   (an.x >= an.z ? vWorld.zy : vWorld.xy);
-    vec2 cell = floor(surface * 8.0);
-    float h = fract(sin(dot(cell,vec2(12.9898,78.233))) * 43758.5453);
-    float grain = h < .10 ? .92 : (h > .93 ? 1.055 : 1.0);
-    vec3 lit = vColor * grain * (ambient + vec3(.49,.44,.36)*band);
-
-    vec3 lampPos = vec3(-6.8, 2.8, -2.9);
-    vec3 lampDelta = lampPos - vWorld;
-    float lampDist = max(length(lampDelta), 0.001);
-    float falloff = 1.0 / (1.0 + 0.20 * lampDist * lampDist);
-    lit += vColor * vec3(1.0, 0.50, 0.20) * falloff * 0.75 *
-           max(dot(n, lampDelta / lampDist), 0.0);
-
-    float rim = pow(1.0 - max(dot(n, toEye), 0.0), 3.0);
-    lit += vec3(0.95, 0.72, 0.45) * rim * 0.10;
-
-    vec3 tint=mix(vec3(.15,.23,.48),vec3(1.0),uDaylight);
-    float sunset=max(0.0,1.0-abs(uDayPhase-.65)*5.0);
-    tint=mix(tint,vec3(1.0,.58,.29),sunset*.42);
-    float diningLight=1.0/(1.0+.24*dot(vec3(-.05,2.65,4.02)-vWorld,vec3(-.05,2.65,4.02)-vWorld));
-    float parkingLight=1.0/(1.0+.25*dot(vec3(4.0,2.4,3.9)-vWorld,vec3(4.0,2.4,3.9)-vWorld));
-    vec3 warm=vec3(1.0,.63,.28)*vColor*(1.0-uDaylight)*(falloff*2.4+diningLight*.75+parkingLight*.65);
-    vec3 shaded=mix(lit*tint+warm,vColor*1.8+.10,clamp(vEmissive,0.0,1.0));
-    float fog = smoothstep(25.0, 54.0, length(uEye - vWorld));
-    vec3 color = mix(shaded, vec3(0.17, 0.15, 0.24), fog * 0.55);
-    FragColor = vec4(color, vAlpha);
 }
 )GLSL";
 
@@ -930,6 +979,13 @@ void main() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
+    glGenTextures(1,&playerAtlas_);
+    if(!playerAtlas_){error="Player atlas allocation failed";return false;}
+    glBindTexture(GL_TEXTURE_2D,playerAtlas_);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGB8,characterAtlasWidth,characterAtlasHeight,0,GL_RGB,GL_UNSIGNED_BYTE,characterAtlasPixels);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D,0);
     if (viewProjLocation_ < 0 || eyeLocation_ < 0) {
         error = "3D shader is missing a required uniform";
         return false;
@@ -954,6 +1010,7 @@ void Scene3D::shutdown() {
     litVbo_ = staticVbo_ = decalVbo_ = 0;
     if (npcAtlas_) glDeleteTextures(1, &npcAtlas_);
     npcAtlas_ = 0;
+    if(playerAtlas_)glDeleteTextures(1,&playerAtlas_);playerAtlas_=0;
     litShader_.destroy();
     skyShader_.destroy();
 }
@@ -1049,7 +1106,7 @@ void Scene3D::buildEnvironment(const World& world) {
     rect({roadLeft,24.55f,roadRight,25.75f},.008f,.023f,{.47f,.49f,.43f});
     for(float x=roadLeft+.5f;x<roadRight-.5f;x+=1.f)box(x,.034f,25.15f,.012f,.002f,.58f,{.32f,.35f,.32f});
     for(float z=20.25f;z<23.9f;z+=.62f)box(map::entrance.x,.047f,z,.65f,.003f,.16f,{.85f,.84f,.72f});
-    for(int i=0;i<3;++i){float x=10.4f+1.15f*i,z=18.15f;for(float d:{-.43f,.43f}){box(x+d,.05f,z,.025f,.003f,.43f,{.83f,.72f,.44f});box(x,.05f,z+d,.43f,.003f,.025f,{.83f,.72f,.44f});}}
+    // Cashier queue markers are rendered with the service bar below.
     // Two surface materials: small checker-edged terrazzo, staggered courtyard pavers.
     auto paving=[&](map::Rect r,bool indoor){
         rect(r,.003f,.012f,indoor?glm::vec3{.54f,.43f,.30f}:glm::vec3{.36f,.35f,.31f});
@@ -1109,28 +1166,35 @@ void Scene3D::buildEnvironment(const World& world) {
     }
     const float north=l.moreDining?3.f:8.f;
     sign(9.5f,2.02f,north+.18f,"WARVA",5,.11f,green);
-    // Rear kitchen service island. All floor-standing pieces fit the counter collider.
-    auto c=map::counter;rect(c,.49f,.49f,green);rect(c,1.015f,.045f,honey);
-    for(float x=2.72f;x<6.3f;x+=.42f){box(x,.48f,10.11f,.19f,.39f,.012f,honey*.8f);box(x,.49f,10.125f,.13f,.30f,.007f,wood);}
-    // L-shaped visual counter: open display shelf on the left; two burner stove on right.
-    box(3.25f,1.12f,9.5f,.63f,.055f,.42f,metal);
-    for(float x:{2.68f,3.82f})for(float z:{9.14f,9.86f})box(x,1.43f,z,.035f,.30f,.035f,wood);
-    box(3.25f,1.75f,9.5f,.66f,.045f,.44f,honey);box(3.25f,1.42f,9.13f,.61f,.025f,.025f,metal);
-    for(int i=0;i<4;++i){box(2.81f+i*.28f,1.22f,9.5f,.11f,.045f,.23f,{.79f,.51f,.19f});box(2.81f+i*.28f,1.28f,9.5f,.07f,.025f,.17f,{.91f,.67f,.31f});}
-    box(5.45f,1.14f,9.43f,.68f,.07f,.37f,dark);
-    for(float x:{5.10f,5.78f}){box(x,1.25f,9.43f,.25f,.045f,.25f,metal*.65f);box(x,1.30f,9.43f,.16f,.025f,.16f,dark);}
-    box(5.10f,1.44f,9.43f,.21f,.12f,.21f,metal);box(5.10f,1.58f,9.43f,.23f,.025f,.23f,metal*1.14f);box(5.10f,1.64f,9.43f,.045f,.035f,.045f,dark);
-    box(4.35f,1.15f,9.5f,.27f,.075f,.22f,cream);box(4.35f,1.29f,9.5f,.25f,.11f,.21f,{.83f,.83f,.72f});box(4.35f,1.42f,9.5f,.23f,.035f,.19f,green);
-    // Back shelf supported entirely by the counter. Cups, condiment bottles and menu board.
-    for(float x:{2.65f,6.20f})box(x,1.55f,8.60f,.055f,.57f,.07f,wood);
-    for(float y:{1.30f,1.85f})box(4.43f,y,8.63f,1.78f,.05f,.17f,honey);
-    for(int i=0;i<7;++i){float x=2.86f+i*.45f;box(x,1.48f,8.63f,.10f,.13f,.10f,i%2?cream:green);box(x,1.62f,8.63f,.105f,.022f,.105f,cream);box(x,1.98f,8.63f,.08f,.08f,.08f,cream);}
-    sign(4.4f,2.31f,8.60f,"MENU",4,.068f,green);
-    // Distinct cutaway roof over the service island only; its front edge stops behind the counter.
-    for(float x=2.4f;x<6.5f;x+=.26f)for(int r=0;r<7;++r)box(x,2.91f+.075f*(6-r),7.75f+r*.20f,.129f,.055f,.105f,clay*(.92f+.06f*((int(x*10)+r)%3)));
-    box(4.42f,2.81f,8.98f,2.12f,.09f,.07f,wood);
-    // Striped valance gives the food stall a distinct silhouette. It hangs above the rear display only.
-    for(int i=0;i<15;++i)box(2.50f+i*.27f,2.67f,9.04f,.134f,.09f,.024f,i%2?cream:clay);
+    // V4 functional service bar: all standing geometry is inside its collider.
+    // The narrow aisle is physically clear, with an entrance at the open right end.
+    auto worktop=[&](map::Rect r,glm::vec3 base){rect(r,.44f,.44f,base);rect(r,.91f,.03f,honey);};
+    worktop(map::kitchenBench,green);worktop(map::cashierDesk,wood);worktop(map::servingBench,green);
+    // Register on front counter, display faces the guest at the open end.
+    box(3.90f,.99f,9.90f,.26f,.05f,.17f,metal);
+    box(3.94f,1.15f,9.84f,.23f,.13f,.11f,dark);
+    box(3.94f,1.16f,9.965f,.18f,.075f,.012f,{.37f,.65f,.45f});
+    for(int i=0;i<4;++i)box(3.72f+i*.11f,1.045f,9.98f,.033f,.01f,.024f,cream);
+    // Kitchen behind the front counter, stove aligned with the chef's work spot.
+    box(5.62f,1.00f,8.73f,.63f,.055f,.21f,dark);
+    for(float x:{5.31f,5.92f}){
+        box(x,1.08f,8.73f,.22f,.025f,.19f,metal*.7f);
+        box(x,1.11f,8.73f,.14f,.025f,.14f,dark);
+        box(x,1.23f,8.73f,.19f,.095f,.17f,metal);
+        box(x,1.34f,8.73f,.17f,.015f,.15f,dark);
+    }
+    // Prep jars and a low display shelf. No roof over the working aisle.
+    for(int i=0;i<5;++i){float x=2.78f+i*.40f;box(x,1.10f,8.72f,.12f,.15f,.13f,i%2?cream:green);box(x,1.27f,8.72f,.13f,.025f,.14f,honey);}
+    // Colored worktop accents distinguish the three stations without any labels.
+    box(5.62f,.947f,8.975f,.67f,.014f,.018f,{.89f,.48f,.20f});
+    box(3.40f,.947f,10.085f,.85f,.014f,.015f,{.80f,.65f,.32f});
+    box(5.90f,.947f,10.085f,.49f,.014f,.015f,{.39f,.76f,.46f});
+    // Empty serving dishes are visible even before the first order.
+    for(float x:{5.61f,6.08f})box(x,.96f,9.89f,.15f,.025f,.14f,cream);
+    // Delineate the work aisle and guest queue with subtle floor inlays.
+    for(int i=0;i<service_ui::queueCapacity;++i){auto q=service_ui::queue(i);
+        for(float d:{-.34f,.34f}){box(q.x+d,.051f,q.z,.018f,.004f,.34f,{.74f,.62f,.39f});box(q.x,.051f,q.z+d,.34f,.004f,.018f,{.74f,.62f,.39f});}}
+
     // Front posts give the room a recognizable pavilion silhouette; no roof over tables.
     for(float x:{2.6f,11.95f}){box(x,.17f,16.02f,.22f,.17f,.20f,green);box(x,1.43f,16.02f,.095f,1.15f,.095f,wood);box(x,2.65f,16.02f,.14f,.09f,.14f,honey);box(x,2.53f,16.02f,.14f,.055f,.14f,cream);}
     // Potted plants mark the side of the building, outside the main walking path.
@@ -1211,6 +1275,17 @@ void Scene3D::buildDynamic(const World& world) {
         for(float x:{-.45f,.45f}){b(x,.41f,1.005f,.12f,.07f,.035f,{.98f,.87f,.55f});b(x,.41f,-1.005f,.12f,.07f,.035f,{.83f,.20f,.14f});}
         for(float x:{-.53f,.53f})for(float z:{-.64f,.64f}){b(x,.19f,z,.12f,.19f,.19f,rubber);b(x,.19f,z,.126f,.09f,.09f,{.59f,.61f,.60f});}
     };
+    // Ambient traffic in the outer lane, separate from parked customer vehicles.
+    if(!world.buildActive())for(int i=0;i<3;++i){
+        const float x=-52.f+std::fmod(world.elapsed()*5.f+40.f*i,120.f);
+        const auto base=tileToWorld({x,23.0f},.055f);const bool car=i!=1;
+        const std::size_t first=dynamicMesh_.vertices.size();
+        if(car)compactCar({0,0,0});else addMotorcycle(dynamicMesh_,{0,0,0});
+        const float yaw=1.57079633f+(car?0.f:3.14159265f);
+        for(std::size_t j=first;j<dynamicMesh_.vertices.size();++j){auto& v=dynamicMesh_.vertices[j];v.position=base+rotateY(v.position,yaw);v.normal=rotateY(v.normal,yaw);}
+        if(!car)addVoxelNpc(dynamicMesh_,npc::anak_motor,sizeof(npc::anak_motor)/sizeof(npc::Face),base+glm::vec3{0,.30f,0},1.57079633f,0,false,true,false,false);
+    }
+
     // Queue display is a staging area, not a reservation or a simulated road lane.
     for(int i=0;i<world.parkingWaiting();++i){
         auto q=tileToWorld({parking::queueX(world.queuedSpot(i)),parking::queueZ},.055f);
@@ -1267,6 +1342,39 @@ void Scene3D::buildDynamic(const World& world) {
             if(valid&&!same){Table ghost;ghost.position={p.x,p.z};addTable(dynamicMesh_,ghost,nullptr);}
         }
     }
+    if(!world.buildActive()){
+        for(int i=0;i<3;++i)if(world.employeeActive(i))addStaffRole(dynamicMesh_,world,world.employees()[i],i);
+        if(world.dukunActive()){
+            const auto& w=world.dukunActor();addStaffRole(dynamicMesh_,world,w,3);
+            auto base=tileToWorld(w.position,1.05f);base+=glm::vec3{std::sin(w.heading)*.48f,0,std::cos(w.heading)*.48f};
+            addBox(dynamicMesh_,base,{.24f,.045f,.18f},{.52f,.34f,.17f});
+            addBox(dynamicMesh_,base+glm::vec3{0,.075f,0},{.13f,.055f,.12f},{.88f,.72f,.38f});
+            if(world.dukunFighting()){
+                float pulse=.65f+.25f*std::sin(world.elapsed()*18.f);
+                addRingY(decalMesh_,tileToWorld(w.position,.06f),pulse,pulse+.09f,24,{.92f,.72f,.30f},1.f,1.f);
+                addBox(dynamicMesh_,base+glm::vec3{0,.25f,0},{.08f,.10f,.08f},{1.f,.77f,.31f},1.f,1.f);
+            }
+        }
+        // Ready dishes on the pass, with one visible plate per available slot (up to two).
+        int displayed=0;
+        for(const auto& o:world.orderBook().orders())if(o.stage==service::Stage::Ready&&displayed<2){
+            float x=5.61f+.47f*displayed++;auto p=tileToWorld({x,9.89f},1.015f);
+            addBox(dynamicMesh_,p,{.15f,.035f,.14f},{.95f,.88f,.72f});
+            addBox(dynamicMesh_,p+glm::vec3{0,.06f,0},{.105f,.045f,.105f},{.79f,.51f,.25f});
+        }
+        // Burner glow and soft moving steam only for the number of active burners.
+        for(int i=0;i<world.cookingCount()&&i<2;++i){float x=5.31f+.61f*i;
+            addBox(dynamicMesh_,tileToWorld({x,8.73f},1.115f),{.20f,.02f,.18f},{1.f,.39f,.10f},1.f,1.f);
+            for(int j=0;j<3;++j){float t=std::fmod(world.elapsed()*.9f+j/3.f,1.f);
+                addBox(dynamicMesh_,tileToWorld({x+.06f*std::sin(t*6.28f),8.73f},1.43f+t*.48f),{.037f,.045f,.037f},{.78f,.81f,.76f},.30f*(1.f-t));}
+        }
+        if(world.readyCount()>0)addBox(dynamicMesh_,tileToWorld({5.9f,10.08f},.95f),{.49f,.025f,.025f},{.35f,.95f,.37f},1.f,1.f);
+
+        // Plates travel with workers, not with the destination table.
+        auto carry=[&](const Character& w){if(world.orderBook().carriedBy(w.id)<0)return;auto p=tileToWorld(w.position,1.15f);p+=glm::vec3{std::sin(w.heading)*.56f,-.16f,std::cos(w.heading)*.56f};addBox(dynamicMesh_,p,{.28f,.035f,.28f},{.95f,.88f,.72f});addBox(dynamicMesh_,p+glm::vec3{0,.055f,0},{.15f,.04f,.15f},{.72f,.44f,.20f});};
+        // Player tray is part of the true 3D model, not a second floating plate.
+        for(int i=0;i<3;++i)if(world.employeeActive(i))carry(world.employees()[i]);
+    }
     addParkingAttendant(dynamicMesh_, world);
 }
 
@@ -1290,6 +1398,22 @@ void Scene3D::buildDecals(const World& world) {
     addDiscY(decalMesh_, tileToWorld(world.parkingAttendant(), 0.024f), 0.38f,
              12, shadow, 0.34f, -1.0f);
 
+    if(!world.buildActive()&&world.result()==ShiftResult::Playing&&!world.characters().empty()){
+        auto p=tileToWorld(world.characters().front().position,.052f);
+        addRingY(decalMesh_,p,.31f,.47f,28,{.56f,.95f,.47f},1.f,1.f);
+        const auto a=world.interactionTarget();if(a.action!=service_ui::Action::None){
+            auto q=tileToWorld({a.point.x,a.point.z},.052f);
+            addRingY(decalMesh_,q,.39f,.49f,24,{.95f,.81f,.42f},.90f,1.f);
+        }
+        if(world.readyCount()>0){auto q=tileToWorld({service_ui::pass.x,service_ui::pass.z},.052f);
+            addRingY(decalMesh_,q,.48f,.57f,24,{.41f,.94f,.43f},.9f,1.f);
+        }
+        if(const int i=world.deliveryTable();i>=0){
+            auto q=tileToWorld(world.tables()[i].position,.048f);
+            const glm::vec3 color=world.deliveryInRange()?glm::vec3{.40f,1.f,.43f}:glm::vec3{1.f,.78f,.20f};
+            addRingY(decalMesh_,q,1.12f,1.17f,36,color,.85f,1.f);
+        }
+    }
     const int hovered = world.hoveredCustomer();
     if (hovered >= 0) {
         for (const Character& character : world.characters()) {
@@ -1342,6 +1466,10 @@ void Scene3D::render(const World& world, float aspect) {
     litShader_.use();
     glUniform1f(litShader_.uniformLocation("uDaylight"),world.daylight());
     glUniform1f(litShader_.uniformLocation("uDayPhase"),world.dayPhase());
+    const auto kitchenLight=tileToWorld({5.2f,9.2f},2.45f),diningLight=tileToWorld({8.5f,13.2f},2.7f),parkingLight=tileToWorld({16.f,17.f},2.6f);
+    glUniform3fv(litShader_.uniformLocation("uKitchenLight"),1,glm::value_ptr(kitchenLight));
+    glUniform3fv(litShader_.uniformLocation("uDiningLight"),1,glm::value_ptr(diningLight));
+    glUniform3fv(litShader_.uniformLocation("uParkingLight"),1,glm::value_ptr(parkingLight));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, npcAtlas_);
     glUniform1i(npcAtlasLocation_, 0);
@@ -1356,6 +1484,12 @@ void Scene3D::render(const World& world, float aspect) {
     glDepthMask(GL_TRUE);
 
     drawMesh(litVao_, dynamicMesh_.vertices.size());
+    // Keep the same depth buffer, view and perspective. Reuse dynamic VBO after its draw.
+    if(!world.buildActive()&&!world.characters().empty()){
+        Mesh player;addPlayable(player,world,world.characters().front());
+        upload(litVao_,litVbo_,player,GL_DYNAMIC_DRAW);
+        glBindTexture(GL_TEXTURE_2D,playerAtlas_);drawMesh(litVao_,player.vertices.size());
+    }
     glBindTexture(GL_TEXTURE_2D, 0);
 
     glDisable(GL_DEPTH_TEST);

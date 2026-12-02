@@ -25,6 +25,9 @@ void Input::beginFrame() {
     const auto pressed = [this](int key) {
         return glfwGetKey(window_, key) == GLFW_PRESS;
     };
+    const bool e=pressed(GLFW_KEY_E),q=pressed(GLFW_KEY_Q);
+    interact_=e&&!eDown_;return_=q&&!qDown_;eDown_=e;qDown_=q;
+    slot_=-1;for(int i=0;i<4;++i){bool down=pressed(GLFW_KEY_1+i);if(down&&!slotDown_[i])slot_=i;slotDown_[i]=down;}
     if (pressed(GLFW_KEY_A) || pressed(GLFW_KEY_LEFT)) axisX -= 1.0f;
     if (pressed(GLFW_KEY_D) || pressed(GLFW_KEY_RIGHT)) axisX += 1.0f;
     if (pressed(GLFW_KEY_W) || pressed(GLFW_KEY_UP)) axisY -= 1.0f;
@@ -41,7 +44,7 @@ void Input::beginFrame() {
 void Input::endFrame() {
     // A click that was not consumed this frame is discarded so it cannot fire
     // later on an unrelated tile.
-    clicked_ = false;
+    clicked_ = false;interact_=return_=false;
 }
 
 bool Input::consumeClick() {

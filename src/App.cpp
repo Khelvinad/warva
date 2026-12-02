@@ -118,7 +118,7 @@ int App::run() {
         const bool creditsKey = glfwGetKey(window_, GLFW_KEY_C) == GLFW_PRESS;
         const bool helpKey = glfwGetKey(window_, GLFW_KEY_S) == GLFW_PRESS;
         if (escape && !escapeDown_) {
-            if (page_ == Page::Shift) page_ = Page::Pause;
+            if (page_ == Page::Shift) { if(!world_.closeServiceModal())page_=Page::Pause; }
             else if (page_ == Page::Pause) page_ = Page::Shift;
             else if (page_ == Page::Build) { if(world_.supplierOpen())world_.closeSupplier();else {world_.endBuild(); canContinue=world_.hasBusinessSave(); page_ = Page::Title;} }
             else if (page_ == Page::Title) glfwSetWindowShouldClose(window_, GLFW_TRUE);

@@ -56,7 +56,7 @@ private:
     GLint viewProjLocation_ = -1;
     GLint eyeLocation_ = -1;
     GLint npcAtlasLocation_ = -1;
-    GLuint npcAtlas_ = 0;
+    GLuint npcAtlas_ = 0, playerAtlas_ = 0;
 
     GLuint litVao_ = 0;
     GLuint litVbo_ = 0;

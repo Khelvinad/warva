@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Iso.h"
+#include "UiLayout.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -18,6 +19,9 @@ struct Camera {
     float nearPlane = 0.5f;
     float farPlane = 90.0f;
 
+    ui_layout::Rect viewport=ui_layout::full;
+    float viewportAspect()const{return viewport.width()/viewport.height();}
+
     glm::mat4 view() const {
         return glm::lookAt(eye, target, glm::vec3{0.0f, 1.0f, 0.0f});
     }
@@ -31,19 +35,18 @@ struct Camera {
     // ground plane (y = 0) in world units. Returns false when the ray misses.
     bool groundPoint(const ScreenPoint& screen, float aspect,
                      glm::vec2& outXZ) const {
-        if (screen.x < 0.0f || screen.y < 0.0f ||
-            screen.x > kVirtualWidth || screen.y > kVirtualHeight) {
+        if (!viewport.contains(screen.x,screen.y)) {
             return false;
         }
         const glm::mat4 viewMatrix = view();
         const glm::mat4 projectionMatrix = projection(aspect);
-        const glm::vec4 viewport{0.0f, 0.0f, kVirtualWidth, kVirtualHeight};
-        const float winX = screen.x;
-        const float winY = kVirtualHeight - screen.y;
+        const glm::vec4 localViewport{0.f,0.f,viewport.width(),viewport.height()};
+        const float winX=screen.x-viewport.x;
+        const float winY=viewport.bottom-screen.y;
         const glm::vec3 nearPoint = glm::unProject(
-            glm::vec3{winX, winY, 0.0f}, viewMatrix, projectionMatrix, viewport);
+            glm::vec3{winX, winY, 0.0f}, viewMatrix, projectionMatrix, localViewport);
         const glm::vec3 farPoint = glm::unProject(
-            glm::vec3{winX, winY, 1.0f}, viewMatrix, projectionMatrix, viewport);
+            glm::vec3{winX, winY, 1.0f}, viewMatrix, projectionMatrix, localViewport);
         const glm::vec3 direction = farPoint - nearPoint;
         if (std::fabs(direction.y) < 1e-5f) return false;
         const float distance = -nearPoint.y / direction.y;
@@ -57,8 +60,8 @@ struct Camera {
     glm::vec2 project(const glm::vec3& world, float aspect) const {
         const glm::vec3 win = glm::project(
             world, view(), projection(aspect),
-            glm::vec4{0.0f, 0.0f, kVirtualWidth, kVirtualHeight});
-        return {win.x, kVirtualHeight - win.y};
+            glm::vec4{0.f,0.f,viewport.width(),viewport.height()});
+        return {viewport.x+win.x,viewport.bottom-win.y};
     }
 };
 

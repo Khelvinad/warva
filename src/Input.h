@@ -17,6 +17,9 @@ public:
     void endFrame();
 
     bool consumeClick();
+    bool consumeInteract(){bool v=interact_;interact_=false;return v;}
+    bool consumeReturn(){bool v=return_;return_=false;return v;}
+    int consumeSlot(){int v=slot_;slot_=-1;return v;}
     bool mouseDown() const;
     double holdDuration() const;
 
@@ -39,6 +42,8 @@ private:
     double pressTime_ = 0.0;
     ScreenPoint moveAxis_{0.0f, 0.0f};
     bool sprint_ = false;
+    bool interact_=false,return_=false,eDown_=false,qDown_=false;
+    int slot_=-1; bool slotDown_[4]{};
 };
 
 } // namespace warva
